@@ -10,7 +10,8 @@ Three bugs, found 2026-12-13 while assessing chbus as the backbone of a form
 library ([form-library-assessment.md](./form-library-assessment.md)). Each was
 reproduced against a local build. The feature gaps from the same assessment
 are not tracked here, because they are proposals rather than defects. See that
-document's "Gaps" section.
+document's Part 1 for general gaps (G1–G7), and Part 2 for how TanStack Form
+parity changes their priority, plus the parity-motivated proposal P1.
 
 ### B1. `combineSignals` never removes its listeners
 
