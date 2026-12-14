@@ -6,9 +6,10 @@ recorded here as it lands, the live backlog is below. Newest work is appended.
 
 ## Outstanding
 
-Three bugs, found 2026-12-13 while assessing chbus as the backbone of a form
-library ([form-library-assessment.md](./form-library-assessment.md)). Each was
-reproduced against a local build. The feature gaps from the same assessment
+Three bugs were found 2026-12-13 while assessing chbus as the backbone of a
+form library ([form-library-assessment.md](./form-library-assessment.md)). Each
+was reproduced against a local build. B1 and B2 are still open; B3 is fixed
+(see Completed, 2026-12-14). The feature gaps from the same assessment
 are not tracked here, because they are proposals rather than defects. See that
 document's Part 1 for general gaps (G1–G7), and Part 2 for how TanStack Form
 parity changes their priority, plus the parity-motivated proposal P1.
@@ -77,27 +78,6 @@ Tests:
 - after `destroy()`, accessing the name yields a fresh instance;
 - destroying a stale instance leaves the newer one registered;
 - a buffered channel recreated this way starts with an empty buffer.
-
-### B3. The package `exports` map points at files the build doesn't emit
-
-`package.json` has no `"type"` field, so tsup emits CJS as `dist/index.js` and
-ESM as `dist/index.mjs`. The manifest expects something else:
-
-- `main` and `exports.require` point at `./dist/index.cjs`, which is never
-  built. `require('@mikrostack/chbus')` fails with `MODULE_NOT_FOUND`.
-- `module` and `exports.import` point at `./dist/index.js`, which is the
-  **CJS** build. `import` works only through CJS interop: an extra `default`
-  key appears in the namespace object, and bundlers can't tree-shake it.
-- The published **0.6.1** is affected: its tarball has no `index.cjs`.
-
-Fix: add `"type": "module"`. tsup then emits `index.js` as ESM and
-`index.cjs` as CJS, plus `index.d.ts` and `index.d.cts`, which matches the
-existing map. This was checked in a scratch build: `require` works, and `import`
-loads real ESM with no `default` key. Add a `types` condition for the `require` branch, and a smoke
-check to CI that `require`s and `import`s the packed tarball, so a mismatch
-like this fails the build. This changes what consumers load, so release it as
-a patch, after checking that the known consumer (`vms-video-player`) still
-resolves.
 
 ## Completed
 
@@ -211,3 +191,56 @@ mailboxes still conflict at registration. One-line change in
 test flipped to assert the successor takes over live traffic.
 
 Shipped after 0.6.0 was published — goes out as a patch release.
+
+### 2026-12-14 — Fix the package exports map (B3) by moving the build to tsdown
+
+Found 2026-12-13 as outstanding bug B3. `package.json` had no `"type"`
+field, so tsup emitted CJS as `dist/index.js` and ESM as `dist/index.mjs`.
+The manifest expected the opposite naming. `main` and `exports.require`
+pointed at a `dist/index.cjs` that was never built, so
+`require('@mikrostack/chbus')` failed with `MODULE_NOT_FOUND`. `module` and
+`exports.import` pointed at the CJS build, so `import` worked only through
+interop: an extra `default` key, and nothing for bundlers to tree-shake. The
+published 0.6.1 is affected.
+
+The fix planned at the time was to add `"type": "module"` so tsup's naming
+matched the manifest. A dependency check came first and changed the plan.
+The toolchain was several majors behind, and `npm audit` reported 10
+vulnerabilities (3 critical), all from vitest 1 and tsup. tsup is no longer
+maintained and cannot emit declarations on TypeScript 7. So the fix moved
+into the build tool:
+
+- tsup → tsdown 0.23.10. It always emits `index.mjs`, `index.cjs`,
+  `index.d.mts` and `index.d.cts`, whatever `"type"` says.
+- `exports: true` writes `main`, `module`, `types` and `exports` from the
+  build output, so the manifest can't drift from `dist/` again.
+- `publint: true` and `attw: true` lint the package on every build. attw
+  reports no problems.
+- vitest 1.6.1 → 5.1.2 and TypeScript 5.9.3 → 6.0.3. Audit is clean, and
+  all 154 tests pass unchanged.
+- `"type": "module"` is set, and `declarationMap` is dropped, because its
+  maps would point into the unpublished `src/`.
+
+A trial build with the same config was packed and loaded from a separate
+project: `require` and `import` both return the seven named exports, with
+no `default` key.
+
+Decisions of record:
+
+- *tsdown over Vite library mode.* Vite is already present through vitest,
+  but it emits no declarations itself. Its dts plugin produced per-file
+  `.d.ts` files that failed attw under `node16` resolution, and fixing that
+  needs `@microsoft/api-extractor` on top. Vite's own docs point non-browser
+  libraries to tsdown, which uses the same bundler (Rolldown).
+- *TypeScript 6.0.3, not 7.0.* tsdown builds on 7.0 but deprecates its
+  support and wants 7.1, which is still a release candidate. Move once 7.1
+  is stable.
+
+Still to do:
+
+- tsdown reports attw and publint problems as warnings by default, so a
+  regression would print but not stop a release. Set their `level` to
+  `'error'` to make the check from the original B3 plan binding.
+- `import` now loads real ESM instead of CJS. Before releasing, check that
+  `vms-video-player` still resolves, and that nothing relies on the
+  accidental `default` export. Then ship as a patch (`just publish`, v0.6.2).
