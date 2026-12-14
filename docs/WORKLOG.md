@@ -6,7 +6,98 @@ recorded here as it lands, the live backlog is below. Newest work is appended.
 
 ## Outstanding
 
-Nothing at the moment.
+Three bugs, found 2026-12-13 while assessing chbus as the backbone of a form
+library ([form-library-assessment.md](./form-library-assessment.md)). Each was
+reproduced against a local build. The feature gaps from the same assessment
+are not tracked here, because they are proposals rather than defects. See that
+document's Part 1 for general gaps (G1–G7), and Part 2 for how TanStack Form
+parity changes their priority, plus the parity-motivated proposal P1.
+
+### B1. `combineSignals` never removes its listeners
+
+[`signals.ts:20`](../src/signals.ts) adds an `abort` listener to every source
+signal and never removes it. The mailbox calls `combineSignals` once per
+handler run ([`mailbox.ts:180`](../src/mailbox.ts)). If the emitter passes the
+same long-lived signal on every emit, that signal gains one listener per
+handler run. The listener holds the combined `AbortController`, and nothing
+releases it until the source aborts. If the source lives as long as a
+component, a form or the whole app, that may be never.
+
+Repro: one mailbox handler, 5,000 emits that all pass the same
+`epoch.signal`. 5,000 listeners were added to `epoch.signal` and none were
+removed. Signals created fresh for each emit are not affected.
+
+This hits the pattern chbus offers for cross-channel cancellation: rules
+can't cross channels, so an emitter signal shared across mailboxes is *the*
+way to cancel a group of work. `combineSignals` is also a public export, so
+consumers who call it directly hit the same problem.
+
+A smaller instance of the same pattern: `channel.on(action, h, { signal })`
+([`channel.ts:102`](../src/channel.ts)) doesn't remove its listener when the
+caller unsubscribes manually. That costs one closure per subscription, not
+per message.
+
+Fix options:
+
+- Have `combineSignals` return a cleanup alongside the signal, and have the
+  mailbox call it when the handler settles. This is deterministic and works on
+  every runtime. It means an internal variant, because the public signature
+  returns a bare `AbortSignal`.
+- Use `AbortSignal.any()`, which is native and holds dependent signals weakly.
+  It needs Node ≥ 20.3, Chrome 116, Firefox 124 or Safari 17.4. Check its GC
+  behaviour on the target runtimes before relying on it to fix a leak.
+
+Test: after N mailbox deliveries carrying the same emitter signal have
+settled, the signal holds no listeners from chbus.
+
+### B2. `channel.destroy()` leaves the channel registered
+
+`Channel.destroy()` ([`channel.ts:148`](../src/channel.ts)) marks the instance
+destroyed, but only `destroyNamespace` and `Bus.destroy`
+([`bus.ts:141`](../src/bus.ts)) remove channels from the registry. After a
+direct `destroy()`, `bus.channel(name)` returns the dead instance: every emit
+logs a warning and is dropped. No fresh channel can be created under that name
+for the rest of the bus's life, and channels with generated names (per field,
+per array item) pile up in the registry.
+
+Repro: `const c1 = bus.channel('x'); c1.destroy(); bus.channel('x') === c1`.
+The result is `true`, and emits warn `emit() called on destroyed channel "x"`.
+
+This is inconsistent with namespace teardown, which the README promises makes
+"later access create fresh channel instances". Single-channel destroy makes no
+such promise, but nothing argues for a name that stays dead forever.
+
+Fix: the `Bus` passes an unregister callback into `Channel`, the same way it
+passes `onEmit`, and `destroy()` calls it. The bus should delete the key only
+if the registry still points at *this* instance, so a stale instance being
+destroyed can't remove a newer one registered under the same name.
+
+Tests:
+
+- after `destroy()`, accessing the name yields a fresh instance;
+- destroying a stale instance leaves the newer one registered;
+- a buffered channel recreated this way starts with an empty buffer.
+
+### B3. The package `exports` map points at files the build doesn't emit
+
+`package.json` has no `"type"` field, so tsup emits CJS as `dist/index.js` and
+ESM as `dist/index.mjs`. The manifest expects something else:
+
+- `main` and `exports.require` point at `./dist/index.cjs`, which is never
+  built. `require('@mikrostack/chbus')` fails with `MODULE_NOT_FOUND`.
+- `module` and `exports.import` point at `./dist/index.js`, which is the
+  **CJS** build. `import` works only through CJS interop: an extra `default`
+  key appears in the namespace object, and bundlers can't tree-shake it.
+- The published **0.6.1** is affected: its tarball has no `index.cjs`.
+
+Fix: add `"type": "module"`. tsup then emits `index.js` as ESM and
+`index.cjs` as CJS, plus `index.d.ts` and `index.d.cts`, which matches the
+existing map. This was checked in a scratch build: `require` works, and `import`
+loads real ESM with no `default` key. Add a `types` condition for the `require` branch, and a smoke
+check to CI that `require`s and `import`s the packed tarball, so a mismatch
+like this fails the build. This changes what consumers load, so release it as
+a patch, after checking that the known consumer (`vms-video-player`) still
+resolves.
 
 ## Completed
 
