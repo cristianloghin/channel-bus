@@ -51,6 +51,8 @@ bus.destroy()
 
 ## Core concepts
 
+![Emitters call emit() on channels. The Bus owns every channel by name, including namespaced ones. Mailboxes receive through one serial queue per channel, channel.on handlers receive in parallel, and the debug wiretap copies every message to bus.onDebug() listeners.](docs/diagrams/overview.svg)
+
 ### Bus
 
 The `Bus` is the single entry point. It owns all channels and the internal debug wiretap. Create one with the `createBus()` factory:
@@ -84,6 +86,14 @@ const ui = bus.channel<UIContract>('ui')
 
 Calling `bus.channel('ui')` more than once returns the same instance — channels are singletons within a bus. The name `'debug'` is reserved and will throw.
 
+### What happens on emit
+
+Every `emit()` passes the same checks in the same order. Any of them can drop the message; the ones that survive are copied to the debug wiretap, then either delivered or, on a [buffered channel](#buffered-channels), held until a mailbox opens the action.
+
+![emit() runs pre-checks, the storm guard, the loop guard and middleware, any of which can drop the message. Survivors are copied to the debug wiretap, then held in the buffer if the channel is buffered and the action is still closed, or else delivered to every channel.on handler and mailbox in parallel.](docs/diagrams/emit-pipeline.svg)
+
+Each stage has its own section: [Storm control](#storm-control), [Loop detection](#loop-detection), [Middleware](#middleware) and [Debug wiretap](#debug-wiretap).
+
 ---
 
 ## Mailbox
@@ -101,12 +111,12 @@ Channels remain plain observable wires. All delivery policy lives in the mailbox
 ```ts
 const mailbox = bus.createMailbox(
   {
-    videoControl: playback,   // Channel<PlaybackContract>
-    camera: cameraChannel,    // Channel<CameraContract>
+    controls: playback,   // Channel<PlaybackContract>
+    ui: uiChannel,        // Channel<UIContract>
   },
   // Rules are optional — omit entirely for a plain serial queue
   {
-    videoControl: {
+    controls: {
       seek: [
         { interrupts: 'tick', mode: 'abort' },
       ],
@@ -114,7 +124,7 @@ const mailbox = bus.createMailbox(
         { interrupts: 'tick', mode: 'replace' },
       ],
     },
-    // camera omitted — no rules, plain serial queue
+    // ui omitted — no rules, plain serial queue
   },
 )
 ```
@@ -125,16 +135,16 @@ Pass any number of channel keys in the first argument. Rule declarations are opt
 
 ```ts
 // Handler signature: payload, meta, signal — same as channel.on
-mailbox.on('videoControl', 'seek', async (payload, meta, signal) => {
+mailbox.on('controls', 'seek', async (payload, meta, signal) => {
   await handleSeek(payload, signal)
 })
 
-mailbox.on('videoControl', 'tick', async (payload, meta, signal) => {
+mailbox.on('controls', 'tick', async (payload, meta, signal) => {
   await handleTick(payload, signal)
 })
 
-mailbox.on('camera', 'camera-select', async (payload, meta, signal) => {
-  await handleCameraSelect(payload, signal)
+mailbox.on('ui', 'ui:modal-open', async (payload, meta, signal) => {
+  await openModal(payload.id, signal)
 })
 ```
 
@@ -152,7 +162,9 @@ Two rules come with it: registering a handler after `open()` throws, and calling
 
 ### Interrupt modes
 
-Rules are keyed by the **arriving** action and specify which running action they interrupt and how.
+Rules are keyed by the **arriving** action and specify which running action they interrupt and how. A rule only fires when the message currently running matches its `interrupts`. Otherwise, or with no rule at all, the arrival joins the back of the queue.
+
+![Four cases showing the running slot and queue before and after an arrival. No matching rule: the arrival joins the back. replace: the running tick is aborted, queued ticks are removed, and the new tick goes to the front. abort: the running tick is aborted and discarded, and the arrival goes to the front while the rest of the queue stays. drop-new: the arrival is discarded and the running handler continues.](docs/diagrams/mailbox-rules.svg)
 
 #### `replace`
 
@@ -161,9 +173,9 @@ Aborts the running handler. Clears all pending instances of the interrupted type
 Use when only the latest instance of a message type is meaningful — the arrival makes all in-flight and queued work of that type irrelevant.
 
 ```
-tick arrives, tick is running, two more ticks are queued
+tick arrives, tick is running, queue: [tick, buffer-update, tick]
 → abort running tick, remove both queued ticks
-→ queue: [tick(new)]
+→ queue: [tick(new), buffer-update]
 ```
 
 ```ts
@@ -222,7 +234,7 @@ Every handler receives a pre-composed `AbortSignal` as its third argument. The s
 When an interrupt rule fires and aborts a running handler, the handler's signal is aborted. Handlers are responsible for checking `signal.aborted` at async boundaries and propagating the signal to downstream calls. The mailbox does not force-terminate a handler — one that ignores the signal runs to completion, and the next message will not dequeue until it does.
 
 ```ts
-mailbox.on('videoControl', 'seek', async (payload, meta, signal) => {
+mailbox.on('controls', 'seek', async (payload, meta, signal) => {
   for (const chunk of payload.chunks) {
     if (signal.aborted) return   // bail early when interrupted
     await processChunk(chunk, signal)
@@ -258,10 +270,10 @@ Channel keys and action names are fully inferred from the channel instances pass
 
 ```ts
 // TypeScript error — 'unknown-action' is not a key of PlaybackContract
-mailbox.on('videoControl', 'unknown-action', handler)
+mailbox.on('controls', 'unknown-action', handler)
 
 // TypeScript error — payload.position does not exist on tick's payload type
-mailbox.on('videoControl', 'tick', async ({ position }) => { ... })
+mailbox.on('controls', 'tick', async ({ position }) => { ... })
 ```
 
 ---
@@ -381,14 +393,14 @@ When a third-party library integrates with chbus, it should receive a `Namespace
 import { NamespacedBus } from '@mikrostack/chbus'
 
 // Library declares what it needs:
-export function createVideoPlayer(bus: NamespacedBus) {
+export function createPlayer(bus: NamespacedBus) {
   const playback = bus.channel<PlaybackContract>('playback')
   // Channels are registered as 'player:playback' on the root bus.
 }
 
 // Application wires them together:
 const bus = createBus()
-createVideoPlayer(bus.namespace('player'))
+createPlayer(bus.namespace('player'))
 ```
 
 Channels from different namespaces are fully isolated even when they share an action name.
@@ -471,7 +483,7 @@ const telemetry = bus.channel<TelemetryContract>('telemetry', {
 
 ## Buffered channels
 
-By default a channel is stateless: a message emitted before a handler is registered is gone. That is the right default, but it has no escape hatch for one real situation — a channel created eagerly so emitters can fire immediately, while the subsystem that handles those messages is constructed a beat later (the classic case: hooks create command channels on first render; the core that executes commands attaches a macrotask later). Every command emitted in that window is silently dropped.
+By default a channel is stateless: a message emitted before a handler is registered is gone. That is the right default, but it has no escape hatch for one real situation — a channel created eagerly so emitters can fire immediately, while the subsystem that handles those messages is constructed a beat later (for example, a UI creates a command channel as soon as it renders, while the worker that executes the commands starts a moment later). Every command emitted in that window is silently dropped.
 
 A **buffered channel** closes that window:
 
@@ -487,15 +499,17 @@ const commands = bus.channel<CommandContract>('commands', {
 On a buffered channel every action starts **closed**. Messages emitted to a closed action are held in emit order — after middleware and the guards have run — instead of being delivered. They wait until a mailbox **claims** the action (by registering a handler) and declares itself **open**:
 
 ```ts
-// The host emits immediately — nobody is listening yet
-commands.emit('suspend', { reason: 'offscreen' }, { from: 'host' })
+// The UI emits immediately — nobody is listening yet
+commands.emit('suspend', { reason: 'hidden' }, { from: 'ui' })
 
-// ...one macrotask later, the core arrives:
+// ...a moment later, the worker is ready:
 const mailbox = bus.createMailbox({ commands })
-mailbox.on('commands', 'suspend', async (p) => player.suspend(p))
-mailbox.on('commands', 'resume', async () => player.resume())
+mailbox.on('commands', 'suspend', async (p) => worker.suspend(p))
+mailbox.on('commands', 'resume', async () => worker.resume())
 mailbox.open() // ← drains the backlog, in emit order
 ```
+
+![Four steps. Messages emitted before any handler exists wait in the buffer. A mailbox registers handlers, claiming those actions. mailbox.open() drains the backlog into the mailbox queue in emit order, marked deferred. After that the actions are open and new emits go straight to the mailbox.](docs/diagrams/buffered-channel.svg)
 
 Drained messages flow through the normal mailbox queue, so interrupt rules apply to them exactly as to live traffic — a buffered `suspend` followed by a `resume` under a `replace` rule coalesces instead of blindly executing both. After the drain the action is **open**: live emissions pass straight through, and nothing is retained again.
 
@@ -741,7 +755,7 @@ Mailbox types are also fully inferred from the channels passed to `createMailbox
 
 ```ts
 // Both the action name and the handler payload are typed from PlaybackContract
-mailbox.on('videoControl', 'seek', async ({ position }) => {
+mailbox.on('controls', 'seek', async ({ position }) => {
   // position: number  ✓
 })
 ```
@@ -751,7 +765,7 @@ Use `NamespacedBus` in library type signatures to communicate intent — it sign
 ```ts
 import type { NamespacedBus } from '@mikrostack/chbus'
 
-export interface VideoPlayerOptions {
+export interface PlayerOptions {
   bus: NamespacedBus
 }
 ```

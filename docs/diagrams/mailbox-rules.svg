@@ -1,0 +1,163 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 820 604" width="820" height="604" role="img" aria-labelledby="title desc">
+  <title id="title">Mailbox interrupt rules</title>
+  <desc id="desc">Four cases, each showing the running slot and queue before and after a message arrives. With no matching rule the arrival joins the back of the queue. With replace, the running tick is aborted, queued ticks are removed and the new tick goes to the front. With abort, the running tick is aborted and discarded and the arrival goes to the front, leaving the rest of the queue alone. With drop-new, the arrival is discarded and the running handler continues.</desc>
+  <style>
+    svg { --bg:#ffffff; --panel:#f6f8fa; --line:#d1d9e0; --text:#1f2328; --muted:#59636e; --accent:#0969da;
+          --blue:#0969da; --blue-bg:#ddf4ff; --orange:#bc4c00; --orange-bg:#fff1e5; --green:#1a7f37; --green-bg:#dafbe1;
+          --purple:#8250df; --purple-bg:#fbefff; --red:#cf222e; --red-bg:#ffebe9; }
+    @media (prefers-color-scheme: dark) {
+      svg { --bg:#0d1117; --panel:#151b23; --line:#3d444d; --text:#f0f6fc; --muted:#9198a1; --accent:#4493f8;
+            --blue:#4493f8; --blue-bg:#122a46; --orange:#f0883e; --orange-bg:#2e1f12; --green:#3fb950; --green-bg:#12261e;
+            --purple:#ab7df8; --purple-bg:#221b3a; --red:#f85149; --red-bg:#2d1517; }
+    }
+    text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif; font-size: 13px; fill: var(--text); }
+    .mono { font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace; }
+    .muted { fill: var(--muted); font-size: 11.5px; }
+    .tag { fill: var(--muted); font-size: 11px; }
+    .head { font-size: 11px; font-weight: 600; letter-spacing: 0.08em; fill: var(--muted); }
+    .mode { font-size: 14px; font-weight: 600; }
+    .note { font-size: 10px; font-weight: 600; }
+    .frame { fill: var(--bg); stroke: var(--line); }
+    .sep { stroke: var(--line); }
+    .slot { fill: var(--panel); stroke: var(--line); }
+    .ct { font-size: 12.5px; text-anchor: middle; }
+    .blue { fill: var(--blue-bg); stroke: var(--blue); } .blue-t { fill: var(--blue); }
+    .orange { fill: var(--orange-bg); stroke: var(--orange); } .orange-t { fill: var(--orange); }
+    .green { fill: var(--green-bg); stroke: var(--green); } .green-t { fill: var(--green); }
+    .purple { fill: var(--purple-bg); stroke: var(--purple); } .purple-t { fill: var(--purple); }
+    .aborted { fill: var(--red-bg); stroke: var(--red); stroke-dasharray: 4 3; } .red-t { fill: var(--red); }
+    .new { stroke-width: 2.2; }
+    .ghost { opacity: 0.4; }
+    .ghost rect { stroke-dasharray: 4 3; }
+    .accent-t { fill: var(--accent); }
+  </style>
+
+  <rect class="frame" x="0.5" y="0.5" width="819" height="603" rx="12"/>
+
+  <text class="head" x="24" y="28">RULE</text>
+  <text class="head" x="304" y="28" text-anchor="middle">RUNNING</text>
+  <text class="head" x="372" y="28">QUEUE · FRONT → BACK</text>
+  <text class="head" x="668" y="28">ARRIVING</text>
+
+  <!-- ── Row 0: no matching rule ─────────────────────────────── -->
+  <line class="sep" x1="16" y1="44" x2="804" y2="44"/>
+  <text class="mode mono" x="24" y="78">no match</text>
+  <text class="muted" x="24" y="96">arriving seek, running tick,</text>
+  <text class="muted" x="24" y="112">no rule for that pair</text>
+
+  <text class="tag" x="222" y="82">before</text>
+  <rect class="slot" x="262" y="61" width="84" height="34" rx="8"/>
+  <rect class="blue" x="275" y="64" width="58" height="28" rx="6"/>
+  <text class="ct mono blue-t" x="304" y="82.5">tick</text>
+  <rect class="purple" x="372" y="64" width="114" height="28" rx="6"/>
+  <text class="ct mono purple-t" x="429" y="82.5">buffer-update</text>
+  <rect class="orange" x="668" y="64" width="58" height="28" rx="6"/>
+  <text class="ct mono orange-t" x="697" y="82.5">seek</text>
+
+  <text class="tag" x="222" y="126">after</text>
+  <rect class="slot" x="262" y="105" width="84" height="34" rx="8"/>
+  <rect class="blue" x="275" y="108" width="58" height="28" rx="6"/>
+  <text class="ct mono blue-t" x="304" y="126.5">tick</text>
+  <rect class="purple" x="372" y="108" width="114" height="28" rx="6"/>
+  <text class="ct mono purple-t" x="429" y="126.5">buffer-update</text>
+  <text class="note accent-t" x="523" y="104" text-anchor="middle">new</text>
+  <rect class="orange new" x="494" y="108" width="58" height="28" rx="6"/>
+  <text class="ct mono orange-t" x="523" y="126.5">seek</text>
+
+  <text class="muted" x="222" y="162">The arrival joins the back of the queue. Handlers run one at a time, in order.</text>
+
+  <!-- ── Row 1: replace ──────────────────────────────────────── -->
+  <line class="sep" x1="16" y1="176" x2="804" y2="176"/>
+  <text class="mode mono" x="24" y="210">replace</text>
+  <text class="muted" x="24" y="228">arriving tick, running tick</text>
+
+  <text class="tag" x="222" y="214">before</text>
+  <rect class="slot" x="262" y="193" width="84" height="34" rx="8"/>
+  <rect class="blue" x="275" y="196" width="58" height="28" rx="6"/>
+  <text class="ct mono blue-t" x="304" y="214.5">tick</text>
+  <rect class="blue" x="372" y="196" width="58" height="28" rx="6"/>
+  <text class="ct mono blue-t" x="401" y="214.5">tick</text>
+  <rect class="purple" x="438" y="196" width="114" height="28" rx="6"/>
+  <text class="ct mono purple-t" x="495" y="214.5">buffer-update</text>
+  <rect class="blue" x="560" y="196" width="58" height="28" rx="6"/>
+  <text class="ct mono blue-t" x="589" y="214.5">tick</text>
+  <rect class="blue" x="668" y="196" width="58" height="28" rx="6"/>
+  <text class="ct mono blue-t" x="697" y="214.5">tick</text>
+
+  <text class="tag" x="222" y="258">after</text>
+  <rect class="slot" x="262" y="237" width="84" height="34" rx="8"/>
+  <text class="note red-t" x="304" y="236" text-anchor="middle">aborted</text>
+  <rect class="aborted" x="275" y="240" width="58" height="28" rx="6"/>
+  <text class="ct mono red-t" x="304" y="258.5">tick</text>
+  <text class="note accent-t" x="401" y="236" text-anchor="middle">new</text>
+  <rect class="blue new" x="372" y="240" width="58" height="28" rx="6"/>
+  <text class="ct mono blue-t" x="401" y="258.5">tick</text>
+  <rect class="purple" x="438" y="240" width="114" height="28" rx="6"/>
+  <text class="ct mono purple-t" x="495" y="258.5">buffer-update</text>
+  <text class="note red-t" x="668" y="236">removed</text>
+  <g class="ghost">
+    <rect class="blue" x="668" y="240" width="58" height="28" rx="6"/>
+    <text class="ct mono blue-t" x="697" y="258.5">tick</text>
+    <rect class="blue" x="734" y="240" width="58" height="28" rx="6"/>
+    <text class="ct mono blue-t" x="763" y="258.5">tick</text>
+  </g>
+
+  <text class="muted" x="222" y="294">The running tick is aborted and every queued tick removed. The new tick goes to the front.</text>
+
+  <!-- ── Row 2: abort ────────────────────────────────────────── -->
+  <line class="sep" x1="16" y1="308" x2="804" y2="308"/>
+  <text class="mode mono" x="24" y="342">abort</text>
+  <text class="muted" x="24" y="360">arriving seek, running tick</text>
+
+  <text class="tag" x="222" y="346">before</text>
+  <rect class="slot" x="262" y="325" width="84" height="34" rx="8"/>
+  <rect class="blue" x="275" y="328" width="58" height="28" rx="6"/>
+  <text class="ct mono blue-t" x="304" y="346.5">tick</text>
+  <rect class="purple" x="372" y="328" width="114" height="28" rx="6"/>
+  <text class="ct mono purple-t" x="429" y="346.5">buffer-update</text>
+  <rect class="orange" x="668" y="328" width="58" height="28" rx="6"/>
+  <text class="ct mono orange-t" x="697" y="346.5">seek</text>
+
+  <text class="tag" x="222" y="390">after</text>
+  <rect class="slot" x="262" y="369" width="84" height="34" rx="8"/>
+  <text class="note red-t" x="304" y="368" text-anchor="middle">aborted</text>
+  <rect class="aborted" x="275" y="372" width="58" height="28" rx="6"/>
+  <text class="ct mono red-t" x="304" y="390.5">tick</text>
+  <text class="note accent-t" x="401" y="368" text-anchor="middle">new</text>
+  <rect class="orange new" x="372" y="372" width="58" height="28" rx="6"/>
+  <text class="ct mono orange-t" x="401" y="390.5">seek</text>
+  <rect class="purple" x="438" y="372" width="114" height="28" rx="6"/>
+  <text class="ct mono purple-t" x="495" y="390.5">buffer-update</text>
+
+  <text class="muted" x="222" y="426">The running tick is aborted and discarded, not re-queued. The rest of the queue is untouched.</text>
+
+  <!-- ── Row 3: drop-new ─────────────────────────────────────── -->
+  <line class="sep" x1="16" y1="440" x2="804" y2="440"/>
+  <text class="mode mono" x="24" y="474">drop-new</text>
+  <text class="muted" x="24" y="492">arriving init, running init</text>
+
+  <text class="tag" x="222" y="478">before</text>
+  <rect class="slot" x="262" y="457" width="84" height="34" rx="8"/>
+  <rect class="green" x="275" y="460" width="58" height="28" rx="6"/>
+  <text class="ct mono green-t" x="304" y="478.5">init</text>
+  <text class="muted" x="372" y="478" font-style="italic">empty</text>
+  <rect class="green" x="668" y="460" width="58" height="28" rx="6"/>
+  <text class="ct mono green-t" x="697" y="478.5">init</text>
+
+  <text class="tag" x="222" y="522">after</text>
+  <rect class="slot" x="262" y="501" width="84" height="34" rx="8"/>
+  <rect class="green" x="275" y="504" width="58" height="28" rx="6"/>
+  <text class="ct mono green-t" x="304" y="522.5">init</text>
+  <text class="muted" x="372" y="522" font-style="italic">empty</text>
+  <text class="note red-t" x="668" y="500">dropped</text>
+  <g class="ghost">
+    <rect class="green" x="668" y="504" width="58" height="28" rx="6"/>
+    <text class="ct mono green-t" x="697" y="522.5">init</text>
+  </g>
+
+  <text class="muted" x="222" y="558">The arrival is discarded. The running init finishes undisturbed.</text>
+
+  <!-- ── Footer ──────────────────────────────────────────────── -->
+  <line class="sep" x1="16" y1="572" x2="804" y2="572"/>
+  <text class="muted" x="24" y="592">Aborted means the handler's signal is aborted. It keeps the running slot until it returns; the mailbox never force-stops it.</text>
+</svg>

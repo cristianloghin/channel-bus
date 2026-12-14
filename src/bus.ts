@@ -43,7 +43,7 @@ function bufferConfigEquals(
 // channel() and destroy() so libraries cannot call namespace() or onDebug().
 // Export it as a type so consumer code can declare what it accepts:
 //
-//   function createVideoPlayer({ bus }: { bus: NamespacedBus }) { ... }
+//   function createPlayer({ bus }: { bus: NamespacedBus }) { ... }
 //
 export class NamespacedBus {
   readonly namespace: string;
@@ -76,7 +76,7 @@ export class NamespacedBus {
 // ── Bus ───────────────────────────────────────────────────────────────────────
 
 export class Bus {
-  // Registry keyed by fully qualified channel name (e.g. 'vms:playback').
+  // Registry keyed by fully qualified channel name (e.g. 'player:playback').
   // Channels created on the root Bus without a namespace use the bare name.
   private channels = new Map<string, Channel<ChannelContract>>();
   private debugChannel = new DebugChannel();

@@ -7,7 +7,7 @@ import type { DebugMessage, LoggerOptions } from './types'
 //
 // Usage:
 //   const stop = createLogger(bus)
-//   const stop = createLogger(bus, { collapsed: false, filter: { namespaces: ['vms'] } })
+//   const stop = createLogger(bus, { collapsed: false, filter: { namespaces: ['player'] } })
 //   stop()
 //
 // Chain tracing: each message records its own coordination ID in an internal
