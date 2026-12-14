@@ -764,3 +764,27 @@ export interface VideoPlayerOptions {
   bus: NamespacedBus
 }
 ```
+
+---
+
+## Releasing
+
+Git tags set the version. The `version` field in `package.json` is a placeholder (`0.1.0`) and is never committed with a real value, so leave it as it is.
+
+To cut a release, run the [`just`](https://github.com/casey/just) recipe from an up-to-date `master`:
+
+```sh
+just publish          # patch: v0.6.1 → v0.6.2
+just publish minor    # v0.6.1 → v0.7.0
+just publish major    # v0.6.1 → v1.0.0
+```
+
+The recipe finds the newest `vX.Y.Z` tag, bumps it, tags the commit you have checked out and pushes the tag. Nothing in the repository is edited.
+
+The pushed tag triggers [`publish.yml`](.github/workflows/publish.yml), which runs the tests, builds, writes the tag's version into `package.json` on the runner only, publishes to npm with provenance and creates a GitHub Release with generated notes.
+
+If the workflow fails, the tag stays pushed but nothing reaches npm. Delete the tag before you retry, or the next `just publish` will skip that number:
+
+```sh
+git push --delete origin v0.6.2 && git tag -d v0.6.2
+```
