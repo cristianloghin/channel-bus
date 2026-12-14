@@ -786,7 +786,13 @@ just publish major    # v0.6.1 → v1.0.0
 
 The recipe finds the newest `vX.Y.Z` tag, bumps it, tags the commit you have checked out and pushes the tag. Nothing in the repository is edited.
 
-The pushed tag triggers [`publish.yml`](.github/workflows/publish.yml), which runs the tests, builds, writes the tag's version into `package.json` on the runner only, publishes to npm with provenance and creates a GitHub Release with generated notes.
+The pushed tag triggers [`publish.yml`](.github/workflows/publish.yml), which runs three jobs:
+
+1. **Test and pack** checks the tag is `vMAJOR.MINOR.PATCH` on a commit already on `master`, runs the tests, builds (publint and attw fail the build on a broken package), writes the tag's version into `package.json` on the runner only, and packs a tarball.
+2. **Publish to npm** runs in the `npm` environment, so it waits for approval if the environment has required reviewers. It is the only job allowed to publish, through npm trusted publishing (no npm token is stored anywhere), and it publishes exactly the tarball from step 1, with provenance.
+3. **GitHub release** creates the release with generated notes.
+
+Pull requests and pushes to `master` run [`ci.yml`](.github/workflows/ci.yml): typecheck, tests and build on Node 22 and 24.
 
 If the workflow fails, the tag stays pushed but nothing reaches npm. Delete the tag before you retry, or the next `just publish` will skip that number:
 

@@ -175,9 +175,9 @@ Decisions of record:
 
 Still to do:
 
-- tsdown reports attw and publint problems as warnings by default, so a
-  regression would print but not stop a release. Set their `level` to
-  `'error'` to make the check from the original B3 plan binding.
+- ~~Make the attw and publint checks binding.~~ Done the same day (see the
+  release pipeline entry below). This note was half right: publint errors
+  already failed the build; only attw merely warned.
 - `import` now loads real ESM instead of CJS. Before releasing, check that
   `vms-video-player` still resolves, and that nothing relies on the
   accidental `default` export. Then ship as a patch (`just publish`, v0.6.2).
@@ -251,3 +251,53 @@ and now guards the identity check. 162 tests green.
 Behaviour change, documented in the README's Lifecycle section: references
 still held to a destroyed channel stay dead, so callers fetch the channel
 again. No API change; it can ship in the same 0.7.0 as B1.
+
+### 2026-12-14 — Harden the release pipeline
+
+Audit of `publish.yml` before the 0.7.0 release, since several applications
+depend on this package. The package itself was already published through
+npm trusted publishing (no npm token in the repository) with provenance.
+What the audit found:
+
+- *Script injection.* The version came from the tag name and was
+  interpolated straight into a shell step (`npm version ${{ … }}`). Git
+  allows `$`, `(` and `;` in tag names, and `v*.*.*` matches them, so
+  anyone able to push a tag could run commands in the job holding the npm
+  publishing identity.
+- *One job held everything.* `id-token: write` and `contents: write` were
+  granted to a single job that also ran `npm ci` with install scripts, the
+  tests and the build. Any compromised dev dependency could have minted an
+  npm publish token.
+- *Unpinned code at publish time.* `npm install -g npm@latest`, actions
+  pinned by mutable tags, and a third-party release action with write
+  access.
+- *No guard on what gets released.* A tag on any commit, including one not
+  on `master`, published it. The repository has no branch or tag
+  protection and no CI on pull requests.
+
+Changes:
+
+- `publish.yml` is split into three jobs with `permissions: {}` at the top.
+  *Test and pack* (read-only) validates the tag against
+  `^v[0-9]+\.[0-9]+\.[0-9]+$`, requires the commit to be on `master`,
+  installs with `--ignore-scripts` (only `fsevents` has one, and it is
+  macOS-only), tests, builds and packs. *Publish to npm* is the only job
+  with `id-token: write`; it installs nothing and publishes the uploaded
+  tarball, in a `npm` environment that can require approval. *GitHub
+  release* has `contents: write` and uses the preinstalled `gh` CLI in
+  place of `softprops/action-gh-release`.
+- Every action is pinned to a full commit SHA, checkout never persists
+  credentials, caches are off in the release path, and expressions reach
+  scripts only through `env`.
+- The npm self-upgrade is gone: Node 24 ships npm 11.21, past the 11.5.1
+  that trusted publishing needs.
+- `tsdown.config.ts`: attw now uses `profile: 'node16'`, `level: 'error'`.
+  The default `esm-only` profile skipped the `require()` path that B3
+  broke, and the default level only warned.
+- New `ci.yml` for pull requests and `master` (read-only token, Node 22 and
+  24), which also fails if the built exports map differs from the committed
+  `package.json`. New `dependabot.yml` for actions and npm, with a 7-day
+  cooldown on new releases.
+
+Repository and npm settings can't be set from the workflow files; they are
+listed in the session report and still need doing by hand.
