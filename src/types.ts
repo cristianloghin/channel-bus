@@ -1,5 +1,5 @@
 // A contract maps action names to payload types.
-// e.g. { 'playback:start': { cameraId: string }, 'playback:stop': void }
+// e.g. { 'playback:start': { trackId: string }, 'playback:stop': void }
 export type ChannelContract = Record<string, unknown>;
 
 // A fully-typed message flowing through a channel.

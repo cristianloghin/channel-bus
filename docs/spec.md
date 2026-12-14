@@ -1,5 +1,10 @@
 # `@mikrostack/chbus` — Implementation Spec
 
+> **Status:** all three stages are implemented. This document is kept as the
+> design record: the constraints, rule evaluation and accepted edges explain
+> why the library behaves as it does. For usage, see the
+> [README](../README.md). For later changes, see the [worklog](./WORKLOG.md).
+
 Three staged changes. Each stage must be complete and green before the next
 begins.
 
@@ -331,7 +336,7 @@ constraint without giving up statelessness anywhere else. Deferred delivery,
 not replay: a message is held only while it has never been delivered, is
 delivered exactly once, and is then gone. Design rationale and the rejected
 alternatives (general replay, a public channel-level `open()`) are recorded
-in [docs/buffer-until-open.md](./docs/buffer-until-open.md).
+in [buffer-until-open.md](./buffer-until-open.md).
 
 ## Behaviour
 

@@ -6,98 +6,15 @@ recorded here as it lands, the live backlog is below. Newest work is appended.
 
 ## Outstanding
 
-Three bugs, found 2026-12-13 while assessing chbus as the backbone of a form
-library ([form-library-assessment.md](./form-library-assessment.md)). Each was
-reproduced against a local build. The feature gaps from the same assessment
-are not tracked here, because they are proposals rather than defects. See that
-document's Part 1 for general gaps (G1–G7), and Part 2 for how TanStack Form
-parity changes their priority, plus the parity-motivated proposal P1.
+Three bugs were found 2026-12-13 while assessing chbus as the backbone of a
+form library ([form-library-assessment.md](./form-library-assessment.md)). Each
+was reproduced against a local build. All three are fixed (see Completed,
+2026-12-14), so no bugs are open.
 
-### B1. `combineSignals` never removes its listeners
-
-[`signals.ts:20`](../src/signals.ts) adds an `abort` listener to every source
-signal and never removes it. The mailbox calls `combineSignals` once per
-handler run ([`mailbox.ts:180`](../src/mailbox.ts)). If the emitter passes the
-same long-lived signal on every emit, that signal gains one listener per
-handler run. The listener holds the combined `AbortController`, and nothing
-releases it until the source aborts. If the source lives as long as a
-component, a form or the whole app, that may be never.
-
-Repro: one mailbox handler, 5,000 emits that all pass the same
-`epoch.signal`. 5,000 listeners were added to `epoch.signal` and none were
-removed. Signals created fresh for each emit are not affected.
-
-This hits the pattern chbus offers for cross-channel cancellation: rules
-can't cross channels, so an emitter signal shared across mailboxes is *the*
-way to cancel a group of work. `combineSignals` is also a public export, so
-consumers who call it directly hit the same problem.
-
-A smaller instance of the same pattern: `channel.on(action, h, { signal })`
-([`channel.ts:102`](../src/channel.ts)) doesn't remove its listener when the
-caller unsubscribes manually. That costs one closure per subscription, not
-per message.
-
-Fix options:
-
-- Have `combineSignals` return a cleanup alongside the signal, and have the
-  mailbox call it when the handler settles. This is deterministic and works on
-  every runtime. It means an internal variant, because the public signature
-  returns a bare `AbortSignal`.
-- Use `AbortSignal.any()`, which is native and holds dependent signals weakly.
-  It needs Node ≥ 20.3, Chrome 116, Firefox 124 or Safari 17.4. Check its GC
-  behaviour on the target runtimes before relying on it to fix a leak.
-
-Test: after N mailbox deliveries carrying the same emitter signal have
-settled, the signal holds no listeners from chbus.
-
-### B2. `channel.destroy()` leaves the channel registered
-
-`Channel.destroy()` ([`channel.ts:148`](../src/channel.ts)) marks the instance
-destroyed, but only `destroyNamespace` and `Bus.destroy`
-([`bus.ts:141`](../src/bus.ts)) remove channels from the registry. After a
-direct `destroy()`, `bus.channel(name)` returns the dead instance: every emit
-logs a warning and is dropped. No fresh channel can be created under that name
-for the rest of the bus's life, and channels with generated names (per field,
-per array item) pile up in the registry.
-
-Repro: `const c1 = bus.channel('x'); c1.destroy(); bus.channel('x') === c1`.
-The result is `true`, and emits warn `emit() called on destroyed channel "x"`.
-
-This is inconsistent with namespace teardown, which the README promises makes
-"later access create fresh channel instances". Single-channel destroy makes no
-such promise, but nothing argues for a name that stays dead forever.
-
-Fix: the `Bus` passes an unregister callback into `Channel`, the same way it
-passes `onEmit`, and `destroy()` calls it. The bus should delete the key only
-if the registry still points at *this* instance, so a stale instance being
-destroyed can't remove a newer one registered under the same name.
-
-Tests:
-
-- after `destroy()`, accessing the name yields a fresh instance;
-- destroying a stale instance leaves the newer one registered;
-- a buffered channel recreated this way starts with an empty buffer.
-
-### B3. The package `exports` map points at files the build doesn't emit
-
-`package.json` has no `"type"` field, so tsup emits CJS as `dist/index.js` and
-ESM as `dist/index.mjs`. The manifest expects something else:
-
-- `main` and `exports.require` point at `./dist/index.cjs`, which is never
-  built. `require('@mikrostack/chbus')` fails with `MODULE_NOT_FOUND`.
-- `module` and `exports.import` point at `./dist/index.js`, which is the
-  **CJS** build. `import` works only through CJS interop: an extra `default`
-  key appears in the namespace object, and bundlers can't tree-shake it.
-- The published **0.6.1** is affected: its tarball has no `index.cjs`.
-
-Fix: add `"type": "module"`. tsup then emits `index.js` as ESM and
-`index.cjs` as CJS, plus `index.d.ts` and `index.d.cts`, which matches the
-existing map. This was checked in a scratch build: `require` works, and `import`
-loads real ESM with no `default` key. Add a `types` condition for the `require` branch, and a smoke
-check to CI that `require`s and `import`s the packed tarball, so a mismatch
-like this fails the build. This changes what consumers load, so release it as
-a patch, after checking that the known consumer (`vms-video-player`) still
-resolves.
+The feature gaps from the same assessment are not tracked here, because they
+are proposals rather than defects. See that document's Part 1 for general
+gaps (G1–G7), and Part 2 for how TanStack Form parity changes their priority,
+plus the parity-motivated proposal P1.
 
 ## Completed
 
@@ -211,3 +128,176 @@ mailboxes still conflict at registration. One-line change in
 test flipped to assert the successor takes over live traffic.
 
 Shipped after 0.6.0 was published — goes out as a patch release.
+
+### 2026-12-14 — Fix the package exports map (B3) by moving the build to tsdown
+
+Found 2026-12-13 as outstanding bug B3. `package.json` had no `"type"`
+field, so tsup emitted CJS as `dist/index.js` and ESM as `dist/index.mjs`.
+The manifest expected the opposite naming. `main` and `exports.require`
+pointed at a `dist/index.cjs` that was never built, so
+`require('@mikrostack/chbus')` failed with `MODULE_NOT_FOUND`. `module` and
+`exports.import` pointed at the CJS build, so `import` worked only through
+interop: an extra `default` key, and nothing for bundlers to tree-shake. The
+published 0.6.1 is affected.
+
+The fix planned at the time was to add `"type": "module"` so tsup's naming
+matched the manifest. A dependency check came first and changed the plan.
+The toolchain was several majors behind, and `npm audit` reported 10
+vulnerabilities (3 critical), all from vitest 1 and tsup. tsup is no longer
+maintained and cannot emit declarations on TypeScript 7. So the fix moved
+into the build tool:
+
+- tsup → tsdown 0.23.10. It always emits `index.mjs`, `index.cjs`,
+  `index.d.mts` and `index.d.cts`, whatever `"type"` says.
+- `exports: true` writes `main`, `module`, `types` and `exports` from the
+  build output, so the manifest can't drift from `dist/` again.
+- `publint: true` and `attw: true` lint the package on every build. attw
+  reports no problems.
+- vitest 1.6.1 → 5.1.2 and TypeScript 5.9.3 → 6.0.3. Audit is clean, and
+  all 154 tests pass unchanged.
+- `"type": "module"` is set, and `declarationMap` is dropped, because its
+  maps would point into the unpublished `src/`.
+
+A trial build with the same config was packed and loaded from a separate
+project: `require` and `import` both return the seven named exports, with
+no `default` key.
+
+Decisions of record:
+
+- *tsdown over Vite library mode.* Vite is already present through vitest,
+  but it emits no declarations itself. Its dts plugin produced per-file
+  `.d.ts` files that failed attw under `node16` resolution, and fixing that
+  needs `@microsoft/api-extractor` on top. Vite's own docs point non-browser
+  libraries to tsdown, which uses the same bundler (Rolldown).
+- *TypeScript 6.0.3, not 7.0.* tsdown builds on 7.0 but deprecates its
+  support and wants 7.1, which is still a release candidate. Move once 7.1
+  is stable.
+
+Still to do:
+
+- ~~Make the attw and publint checks binding.~~ Done the same day (see the
+  release pipeline entry below). This note was half right: publint errors
+  already failed the build; only attw merely warned.
+- `import` now loads real ESM instead of CJS. Before releasing, check that
+  `vms-video-player` still resolves, and that nothing relies on the
+  accidental `default` export. Then ship as a patch (`just publish`, v0.6.2).
+
+### 2026-12-14 — Combine mailbox signals with `AbortSignal.any()` (B1)
+
+Found 2026-12-13 as outstanding bug B1. The mailbox combined each handler
+run's interrupt signal with the emitter's signal through `combineSignals`,
+which added an `abort` listener to every source and never removed it. An
+emitter that passed one long-lived signal on every emit gained one listener
+per handler run, each holding the combined `AbortController`, until the
+source aborted. Shared emitter signals are how chbus cancels a group of work
+across mailboxes, so this hit the intended pattern. `channel.on(action, h,
+{ signal })` had a smaller version: a manual unsubscribe left its listener
+on the signal.
+
+The mailbox now calls `AbortSignal.any([interrupt, emitter])`, or passes the
+interrupt signal alone when the emitter gave none. The spec has sources hold
+dependent signals weakly, so nothing needs removing. `channel.on` removes
+its listener when the caller unsubscribes. Tests written first, all failing
+before the fix: no net listeners on a shared signal after 50 deliveries,
+every delivery's signal collected under a forced GC (`--expose-gc`, set in
+`vitest.config.ts`), the emitter's abort reason reaching the handler, and
+listener removal on manual unsubscribe. 158 tests green; the GC test passed
+5 of 5 repeated runs on Node 22.
+
+Breaking, so this needs a minor bump (0.7.0):
+
+- `combineSignals` is no longer exported. Callers use `AbortSignal.any()`,
+  which takes an array and rejects `undefined` entries.
+- A handler's `signal.reason` is now the emitter's own abort reason instead
+  of a generic `AbortError`. chbus itself never aborts with a reason, so
+  only consumers that do are affected.
+- `engines.node` is `>=20.3`, the first Node with `AbortSignal.any()`.
+
+Decisions of record:
+
+- *`AbortSignal.any()` over a cleanup-returning `combineSignals`.* The
+  cleanup variant releases memory at a known moment, and would have been the
+  choice with older browsers in scope. They aren't: `any()` has been
+  available across browsers since March 2024. It needs no cleanup code, and
+  the public helper became a thin wrapper over a native call, so it was
+  removed rather than kept.
+- *Release depends on garbage collection.* The GC test covers Node only.
+  Browsers are trusted to implement the spec's weak references.
+
+### 2026-12-14 — Free a channel's name on `destroy()` (B2)
+
+Found 2026-12-13 as outstanding bug B2. `Channel.destroy()` marked the
+instance dead but left it in the bus registry; only namespace teardown and
+`Bus.destroy()` removed entries. After a direct `destroy()`,
+`bus.channel(name)` kept returning the dead instance, whose emits warned and
+were dropped. The name could never be reused on that bus, and channels with
+generated names (per field, per array item) piled up in the registry.
+
+The `Bus` now passes an `onDestroy` callback into `Channel`, alongside
+`onEmit`, and `destroy()` calls it. The callback deletes the registry entry
+only if it still points at that instance, so destroying a stale channel
+can't evict a newer one under the same name. `destroy()` is now idempotent:
+a second call returns early instead of re-running teardown. The callback
+defaults to a no-op, so channels constructed directly (as in tests) are
+unaffected.
+
+Tests written first: a fresh, working channel after `destroy()` (root and
+namespaced), a stale instance's `destroy()` leaving its replacement
+registered, and a recreated buffered channel delivering only messages
+emitted after re-creation. Three failed before the fix; the stale-instance
+test passed already, because the "replacement" was the same dead object,
+and now guards the identity check. 162 tests green.
+
+Behaviour change, documented in the README's Lifecycle section: references
+still held to a destroyed channel stay dead, so callers fetch the channel
+again. No API change; it can ship in the same 0.7.0 as B1.
+
+### 2026-12-14 — Harden the release pipeline
+
+Audit of `publish.yml` before the 0.7.0 release, since several applications
+depend on this package. The package itself was already published through
+npm trusted publishing (no npm token in the repository) with provenance.
+What the audit found:
+
+- *Script injection.* The version came from the tag name and was
+  interpolated straight into a shell step (`npm version ${{ … }}`). Git
+  allows `$`, `(` and `;` in tag names, and `v*.*.*` matches them, so
+  anyone able to push a tag could run commands in the job holding the npm
+  publishing identity.
+- *One job held everything.* `id-token: write` and `contents: write` were
+  granted to a single job that also ran `npm ci` with install scripts, the
+  tests and the build. Any compromised dev dependency could have minted an
+  npm publish token.
+- *Unpinned code at publish time.* `npm install -g npm@latest`, actions
+  pinned by mutable tags, and a third-party release action with write
+  access.
+- *No guard on what gets released.* A tag on any commit, including one not
+  on `master`, published it. The repository has no branch or tag
+  protection and no CI on pull requests.
+
+Changes:
+
+- `publish.yml` is split into three jobs with `permissions: {}` at the top.
+  *Test and pack* (read-only) validates the tag against
+  `^v[0-9]+\.[0-9]+\.[0-9]+$`, requires the commit to be on `master`,
+  installs with `--ignore-scripts` (only `fsevents` has one, and it is
+  macOS-only), tests, builds and packs. *Publish to npm* is the only job
+  with `id-token: write`; it installs nothing and publishes the uploaded
+  tarball, in a `npm` environment that can require approval. *GitHub
+  release* has `contents: write` and uses the preinstalled `gh` CLI in
+  place of `softprops/action-gh-release`.
+- Every action is pinned to a full commit SHA, checkout never persists
+  credentials, caches are off in the release path, and expressions reach
+  scripts only through `env`.
+- The npm self-upgrade is gone: Node 24 ships npm 11.21, past the 11.5.1
+  that trusted publishing needs.
+- `tsdown.config.ts`: attw now uses `profile: 'node16'`, `level: 'error'`.
+  The default `esm-only` profile skipped the `require()` path that B3
+  broke, and the default level only warned.
+- New `ci.yml` for pull requests and `master` (read-only token, Node 22 and
+  24), which also fails if the built exports map differs from the committed
+  `package.json`. New `dependabot.yml` for actions and npm, with a 7-day
+  cooldown on new releases.
+
+Repository and npm settings can't be set from the workflow files; they are
+listed in the session report and still need doing by hand.

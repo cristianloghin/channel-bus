@@ -392,6 +392,82 @@ describe("Mailbox — signal threading", () => {
     d.resolve();
     bus.destroy();
   });
+
+  it("emitter abort reason reaches the handler's signal", async () => {
+    const bus = createBus();
+    const ch = makeChannel<PlaybackContract>("playback");
+    const mailbox = bus.createMailbox({ ch });
+
+    let receivedSignal!: AbortSignal;
+    mailbox.on("ch", "tick", async (_payload, _meta, signal) => {
+      receivedSignal = signal;
+    });
+
+    const controller = new AbortController();
+    await ch.emit("tick", { frame: 1 }, { signal: controller.signal });
+    await tick();
+
+    const reason = new Error("seek replaced");
+    controller.abort(reason);
+    expect(receivedSignal.reason).toBe(reason);
+
+    mailbox.destroy();
+    bus.destroy();
+  });
+});
+
+// B1: a long-lived emitter signal shared across many deliveries must not
+// accumulate listeners or keep each delivery's combined signal alive.
+describe("Mailbox — long-lived emitter signal", () => {
+  const DELIVERIES = 50;
+
+  async function deliverMany(
+    signal: AbortSignal,
+    onSignal: (s: AbortSignal) => void = noop,
+  ) {
+    const bus = createBus();
+    const ch = makeChannel<PlaybackContract>("playback");
+    const mailbox = bus.createMailbox({ ch });
+    mailbox.on("ch", "tick", async (_payload, _meta, s) => onSignal(s));
+
+    for (let i = 0; i < DELIVERIES; i++) {
+      await ch.emit("tick", { frame: i }, { signal });
+      await tick();
+    }
+
+    mailbox.destroy();
+    bus.destroy();
+  }
+
+  it("leaves no listeners on the emitter signal after deliveries settle", async () => {
+    const epoch = new AbortController();
+    const add = vi.spyOn(epoch.signal, "addEventListener");
+    const remove = vi.spyOn(epoch.signal, "removeEventListener");
+
+    await deliverMany(epoch.signal);
+
+    expect(add.mock.calls.length - remove.mock.calls.length).toBe(0);
+  });
+
+  it("lets each delivery's signal be garbage-collected", async () => {
+    const gc = (globalThis as { gc?: () => void }).gc;
+    expect(gc, "tests must run with --expose-gc").toBeTypeOf("function");
+
+    const epoch = new AbortController();
+    const refs: WeakRef<AbortSignal>[] = [];
+    await deliverMany(epoch.signal, (s) => refs.push(new WeakRef(s)));
+    expect(refs).toHaveLength(DELIVERIES);
+
+    // WeakRef targets stay alive until the current job ends, so yield first.
+    await tick();
+    gc!();
+    await tick();
+    gc!();
+
+    expect(refs.filter((r) => r.deref() !== undefined)).toHaveLength(0);
+    // The source must still be alive, or the test proves nothing.
+    expect(epoch.signal.aborted).toBe(false);
+  });
 });
 
 describe("Mailbox — constraints", () => {

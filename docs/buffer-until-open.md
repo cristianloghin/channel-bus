@@ -2,7 +2,7 @@
 
 **Status:** implemented, 2026-08-13. The mechanism shipped as designed below —
 buffer in the channel, mailbox-owned drains, per-action claims. The normative
-description now lives in [chbus-spec.md](../chbus-spec.md), Stage 3; this
+description now lives in [spec.md](./spec.md), Stage 3; this
 document remains the design record. The items that were open when it was
 written are resolved at the end.
 
@@ -11,7 +11,7 @@ the gap today; the workaround is what makes the case.
 
 ## The problem
 
-Today's guarantee is explicit and deliberate ([chbus-spec.md](../chbus-spec.md),
+Today's guarantee is explicit and deliberate ([spec.md](./spec.md),
 "Constraints"):
 
 > Messages arriving before a handler is registered are missed — same guarantee

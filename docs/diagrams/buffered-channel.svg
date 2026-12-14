@@ -1,0 +1,125 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 820 340" width="820" height="340" role="img" aria-labelledby="title desc">
+  <title id="title">Buffered channel lifecycle</title>
+  <desc id="desc">Four steps. Messages emitted before any handler exists are held in the channel's buffer. A mailbox registers handlers, claiming those actions. mailbox.open() drains the backlog into the mailbox queue in emit order, marked deferred. After that the actions are open and new emits go straight to the mailbox.</desc>
+  <style>
+    svg { --bg:#ffffff; --panel:#f6f8fa; --line:#d1d9e0; --text:#1f2328; --muted:#59636e; --accent:#0969da; --on-accent:#ffffff;
+          --orange:#bc4c00; --orange-bg:#fff1e5; --green:#1a7f37; --green-bg:#dafbe1; --purple:#8250df; --purple-bg:#fbefff; }
+    @media (prefers-color-scheme: dark) {
+      svg { --bg:#0d1117; --panel:#151b23; --line:#3d444d; --text:#f0f6fc; --muted:#9198a1; --accent:#4493f8; --on-accent:#0d1117;
+            --orange:#f0883e; --orange-bg:#2e1f12; --green:#3fb950; --green-bg:#12261e; --purple:#ab7df8; --purple-bg:#221b3a; }
+    }
+    text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif; font-size: 13px; fill: var(--text); }
+    .mono { font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace; }
+    .muted { fill: var(--muted); font-size: 11.5px; }
+    .small { font-size: 11px; }
+    .bold { font-weight: 600; }
+    .frame { fill: var(--bg); stroke: var(--line); }
+    .num { fill: var(--accent); }
+    .num-t { fill: var(--on-accent); font-size: 12px; font-weight: 700; text-anchor: middle; }
+    .buf { fill: var(--purple-bg); stroke: var(--purple); stroke-dasharray: 5 4; }
+    .buf-open { fill: none; stroke: var(--muted); stroke-dasharray: 5 4; opacity: 0.6; }
+    .mbox { fill: var(--panel); stroke: var(--line); }
+    .ct { font-size: 12px; text-anchor: middle; }
+    .orange { fill: var(--orange-bg); stroke: var(--orange); } .orange-t { fill: var(--orange); }
+    .green { fill: var(--green-bg); stroke: var(--green); } .green-t { fill: var(--green); }
+    .check { fill: var(--green); }
+    .arrow { fill: none; stroke: var(--muted); stroke-width: 1.5; marker-end: url(#ah); }
+    .ahf { fill: var(--muted); }
+    .sep { stroke: var(--line); }
+  </style>
+  <defs>
+    <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" class="ahf"/>
+    </marker>
+  </defs>
+
+  <rect class="frame" x="0.5" y="0.5" width="819" height="339" rx="12"/>
+
+  <!-- ── Step 1: emit before any handler ─────────────────────── -->
+  <circle class="num" cx="32" cy="34" r="11"/>
+  <text class="num-t" x="32" y="38.5">1</text>
+  <text class="bold" x="50" y="39">Emit early</text>
+  <text class="mono muted small" x="20" y="62">commands.emit('suspend')</text>
+
+  <rect class="orange" x="20" y="78" width="74" height="26" rx="6"/>
+  <text class="ct mono orange-t" x="57" y="95">suspend</text>
+  <rect class="green" x="102" y="78" width="66" height="26" rx="6"/>
+  <text class="ct mono green-t" x="135" y="95">resume</text>
+  <path class="arrow" d="M100,108 V136"/>
+
+  <rect class="buf" x="20" y="140" width="182" height="72" rx="8"/>
+  <text class="muted" x="32" y="158">buffer · closed</text>
+  <rect class="orange" x="32" y="172" width="74" height="26" rx="6"/>
+  <text class="ct mono orange-t" x="69" y="189">suspend</text>
+  <rect class="green" x="114" y="172" width="66" height="26" rx="6"/>
+  <text class="ct mono green-t" x="147" y="189">resume</text>
+
+  <text class="muted" x="20" y="240">No handler yet, so the messages</text>
+  <text class="muted" x="20" y="256">wait. emit() resolves [].</text>
+
+  <!-- ── Step 2: mailbox claims actions ──────────────────────── -->
+  <circle class="num" cx="230" cy="34" r="11"/>
+  <text class="num-t" x="230" y="38.5">2</text>
+  <text class="bold" x="248" y="39">Mailbox claims</text>
+  <text class="mono muted small" x="218" y="62">mailbox.on('commands', …)</text>
+
+  <rect class="buf" x="218" y="78" width="182" height="72" rx="8"/>
+  <text class="muted" x="230" y="96">buffer · closed</text>
+  <rect class="orange" x="230" y="110" width="74" height="26" rx="6"/>
+  <text class="ct mono orange-t" x="267" y="127">suspend</text>
+  <rect class="green" x="312" y="110" width="66" height="26" rx="6"/>
+  <text class="ct mono green-t" x="345" y="127">resume</text>
+
+  <rect class="mbox" x="218" y="164" width="182" height="62" rx="8"/>
+  <text class="muted" x="230" y="182">mailbox handlers</text>
+  <text class="mono small" x="230" y="200">on('suspend')<tspan class="check" dx="8">✓ claimed</tspan></text>
+  <text class="mono small" x="230" y="216">on('resume')<tspan class="check" dx="15">✓ claimed</tspan></text>
+
+  <text class="muted" x="218" y="248">A second mailbox claiming the</text>
+  <text class="muted" x="218" y="264">same action throws.</text>
+
+  <!-- ── Step 3: open() drains the backlog ───────────────────── -->
+  <circle class="num" cx="428" cy="34" r="11"/>
+  <text class="num-t" x="428" y="38.5">3</text>
+  <text class="bold" x="446" y="39">open() drains</text>
+  <text class="mono muted small" x="416" y="62">mailbox.open()</text>
+
+  <rect class="buf-open" x="416" y="78" width="182" height="50" rx="8"/>
+  <text class="muted" x="428" y="108">buffer · draining</text>
+  <path class="arrow" d="M507,132 V160"/>
+
+  <rect class="mbox" x="416" y="164" width="182" height="62" rx="8"/>
+  <text class="muted" x="428" y="182">mailbox queue</text>
+  <rect class="orange" x="428" y="190" width="74" height="26" rx="6"/>
+  <text class="ct mono orange-t" x="465" y="207">suspend</text>
+  <rect class="green" x="510" y="190" width="66" height="26" rx="6"/>
+  <text class="ct mono green-t" x="543" y="207">resume</text>
+
+  <text class="muted" x="416" y="248">Delivered in emit order, marked</text>
+  <text class="muted" x="416" y="264"><tspan class="mono">deferred: true</tspan>. Interrupt</text>
+  <text class="muted" x="416" y="280">rules apply as to live traffic.</text>
+
+  <!-- ── Step 4: live delivery ───────────────────────────────── -->
+  <circle class="num" cx="626" cy="34" r="11"/>
+  <text class="num-t" x="626" y="38.5">4</text>
+  <text class="bold" x="644" y="39">Live</text>
+  <text class="mono muted small" x="614" y="62">commands.emit('suspend')</text>
+
+  <rect class="orange" x="614" y="78" width="74" height="26" rx="6"/>
+  <text class="ct mono orange-t" x="651" y="95">suspend</text>
+  <path class="arrow" d="M651,108 V160"/>
+  <rect class="buf-open" x="700" y="114" width="96" height="40" rx="8"/>
+  <text class="muted" x="712" y="138">buffer · open</text>
+
+  <rect class="mbox" x="614" y="164" width="182" height="62" rx="8"/>
+  <text class="muted" x="626" y="182">mailbox queue</text>
+  <rect class="orange" x="626" y="190" width="74" height="26" rx="6"/>
+  <text class="ct mono orange-t" x="663" y="207">suspend</text>
+
+  <text class="muted" x="614" y="248">Open actions pass straight</text>
+  <text class="muted" x="614" y="264">through. Nothing is retained.</text>
+
+  <!-- ── Footer ──────────────────────────────────────────────── -->
+  <line class="sep" x1="16" y1="302" x2="804" y2="302"/>
+  <text class="muted" x="20" y="324">Bounds: maxMessages (default 100, oldest dropped first) and maxAgeMs (default 10 s). Each drop logs a warning.</text>
+</svg>
