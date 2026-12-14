@@ -23,3 +23,9 @@ updates:
     groups:
       dev-dependencies:
         dependency-type: development
+    ignore:
+      # tsdown has deprecated type generation on TypeScript 7.0 and will drop
+      # it in its next minor. Stay on 6.x until 7.1 is stable (see the B3
+      # entry in docs/WORKLOG.md). 7.1 and later are still offered.
+      - dependency-name: typescript
+        versions: ['7.0.x']
