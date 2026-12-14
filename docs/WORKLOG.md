@@ -8,39 +8,13 @@ recorded here as it lands, the live backlog is below. Newest work is appended.
 
 Three bugs were found 2026-12-13 while assessing chbus as the backbone of a
 form library ([form-library-assessment.md](./form-library-assessment.md)). Each
-was reproduced against a local build. B2 is still open; B1 and B3 are fixed
-(see Completed, 2026-12-14). The feature gaps from the same assessment
-are not tracked here, because they are proposals rather than defects. See that
-document's Part 1 for general gaps (G1–G7), and Part 2 for how TanStack Form
-parity changes their priority, plus the parity-motivated proposal P1.
+was reproduced against a local build. All three are fixed (see Completed,
+2026-12-14), so no bugs are open.
 
-### B2. `channel.destroy()` leaves the channel registered
-
-`Channel.destroy()` ([`channel.ts:148`](../src/channel.ts)) marks the instance
-destroyed, but only `destroyNamespace` and `Bus.destroy`
-([`bus.ts:141`](../src/bus.ts)) remove channels from the registry. After a
-direct `destroy()`, `bus.channel(name)` returns the dead instance: every emit
-logs a warning and is dropped. No fresh channel can be created under that name
-for the rest of the bus's life, and channels with generated names (per field,
-per array item) pile up in the registry.
-
-Repro: `const c1 = bus.channel('x'); c1.destroy(); bus.channel('x') === c1`.
-The result is `true`, and emits warn `emit() called on destroyed channel "x"`.
-
-This is inconsistent with namespace teardown, which the README promises makes
-"later access create fresh channel instances". Single-channel destroy makes no
-such promise, but nothing argues for a name that stays dead forever.
-
-Fix: the `Bus` passes an unregister callback into `Channel`, the same way it
-passes `onEmit`, and `destroy()` calls it. The bus should delete the key only
-if the registry still points at *this* instance, so a stale instance being
-destroyed can't remove a newer one registered under the same name.
-
-Tests:
-
-- after `destroy()`, accessing the name yields a fresh instance;
-- destroying a stale instance leaves the newer one registered;
-- a buffered channel recreated this way starts with an empty buffer.
+The feature gaps from the same assessment are not tracked here, because they
+are proposals rather than defects. See that document's Part 1 for general
+gaps (G1–G7), and Part 2 for how TanStack Form parity changes their priority,
+plus the parity-motivated proposal P1.
 
 ## Completed
 
@@ -249,3 +223,31 @@ Decisions of record:
   removed rather than kept.
 - *Release depends on garbage collection.* The GC test covers Node only.
   Browsers are trusted to implement the spec's weak references.
+
+### 2026-12-14 — Free a channel's name on `destroy()` (B2)
+
+Found 2026-12-13 as outstanding bug B2. `Channel.destroy()` marked the
+instance dead but left it in the bus registry; only namespace teardown and
+`Bus.destroy()` removed entries. After a direct `destroy()`,
+`bus.channel(name)` kept returning the dead instance, whose emits warned and
+were dropped. The name could never be reused on that bus, and channels with
+generated names (per field, per array item) piled up in the registry.
+
+The `Bus` now passes an `onDestroy` callback into `Channel`, alongside
+`onEmit`, and `destroy()` calls it. The callback deletes the registry entry
+only if it still points at that instance, so destroying a stale channel
+can't evict a newer one under the same name. `destroy()` is now idempotent:
+a second call returns early instead of re-running teardown. The callback
+defaults to a no-op, so channels constructed directly (as in tests) are
+unaffected.
+
+Tests written first: a fresh, working channel after `destroy()` (root and
+namespaced), a stale instance's `destroy()` leaving its replacement
+registered, and a recreated buffered channel delivering only messages
+emitted after re-creation. Three failed before the fix; the stale-instance
+test passed already, because the "replacement" was the same dead object,
+and now guards the identity check. 162 tests green.
+
+Behaviour change, documented in the README's Lifecycle section: references
+still held to a destroyed channel stay dead, so callers fetch the channel
+again. No API change; it can ship in the same 0.7.0 as B1.

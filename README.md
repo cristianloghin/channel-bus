@@ -580,6 +580,8 @@ All filter arrays are optional and independent — combine them to narrow output
 
 Channels, namespaced buses, and the root bus expose a `destroy()` method that clears subscribers, cancels pending timers, and releases their internal state. Calling `emit()` on a destroyed channel is a no-op and logs a warning.
 
+Destroying a channel also frees its name: the next `bus.channel(name)` creates a fresh channel, with an empty buffer if it is buffered. References you still hold to the old instance stay dead, so fetch the channel again rather than reusing them.
+
 ```ts
 // Destroy a single channel:
 playback.destroy()

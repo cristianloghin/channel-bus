@@ -219,6 +219,69 @@ describe("Bus", () => {
     bus.destroy();
   });
 
+  // B2: destroying a single channel must free its name in the registry.
+  describe("single-channel destroy", () => {
+    it("frees the name: the next access gets a fresh, working channel", async () => {
+      const bus = createBus();
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+      const old = bus.channel<PlaybackContract>("playback");
+      old.destroy();
+
+      const fresh = bus.channel<PlaybackContract>("playback");
+      const cb = vi.fn().mockResolvedValue(undefined);
+      fresh.on("playback:started", cb);
+      await fresh.emit("playback:started", { cameraId: "cam-1" });
+
+      expect(fresh).not.toBe(old);
+      expect(cb).toHaveBeenCalledTimes(1);
+      expect(warn).not.toHaveBeenCalled();
+      bus.destroy();
+    });
+
+    it("frees the name inside a namespace", () => {
+      const bus = createBus();
+      const ns = bus.namespace("vms");
+      const old = ns.channel<PlaybackContract>("playback");
+      old.destroy();
+
+      expect(ns.channel<PlaybackContract>("playback")).not.toBe(old);
+      bus.destroy();
+    });
+
+    it("destroying a stale instance leaves its replacement registered", () => {
+      const bus = createBus();
+      const old = bus.channel<PlaybackContract>("playback");
+      old.destroy();
+      const fresh = bus.channel<PlaybackContract>("playback");
+
+      old.destroy();
+
+      expect(bus.channel<PlaybackContract>("playback")).toBe(fresh);
+      bus.destroy();
+    });
+
+    it("a recreated buffered channel starts with an empty buffer", async () => {
+      const bus = createBus();
+      vi.spyOn(console, "warn").mockImplementation(() => {});
+      const old = bus.channel<PlaybackContract>("commands", { buffer: true });
+      void old.emit("playback:started", { cameraId: "before-destroy" });
+      old.destroy();
+
+      const fresh = bus.channel<PlaybackContract>("commands", { buffer: true });
+      void fresh.emit("playback:started", { cameraId: "after-recreate" });
+      const mailbox = bus.createMailbox({ commands: fresh });
+      const cb = vi.fn().mockResolvedValue(undefined);
+      mailbox.on("commands", "playback:started", cb);
+      mailbox.open();
+      await new Promise((r) => setTimeout(r, 0));
+
+      expect(cb).toHaveBeenCalledTimes(1);
+      expect(cb.mock.calls[0]![0]).toEqual({ cameraId: "after-recreate" });
+      mailbox.destroy();
+      bus.destroy();
+    });
+  });
+
   describe("config conflict on existing channels", () => {
     it("optionless access to an existing channel succeeds", () => {
       const bus = createBus();

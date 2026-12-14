@@ -203,6 +203,11 @@ export class Bus {
       resolvedBuffer,
       resolvedStorm,
       (msg: DebugMessage) => this.debugChannel.forward(msg),
+      // Only remove the entry if it still points at this instance, so
+      // destroying a stale channel can't evict a newer one under its name.
+      () => {
+        if (this.channels.get(key) === ch) this.channels.delete(key);
+      },
     );
 
     this.channels.set(key, ch as Channel<ChannelContract>);

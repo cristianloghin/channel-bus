@@ -36,6 +36,9 @@ export class Channel<C extends ChannelContract> {
   // Injected by the Bus at construction time — forwards every emitted message
   // to the debug wiretap. The channel itself is unaware of the debug channel.
   private readonly onEmit: (msg: DebugMessage) => void;
+  // Injected by the Bus — removes this channel from the registry, so a
+  // direct destroy() frees the name for a fresh channel.
+  private readonly onDestroy: () => void;
 
   constructor(
     name: string,
@@ -43,6 +46,7 @@ export class Channel<C extends ChannelContract> {
     bufferConfig: BufferConfig | null,
     stormConfig: StormConfig,
     onEmit: (msg: DebugMessage) => void,
+    onDestroy: () => void = () => {},
   ) {
     this.name = name;
     this.namespace = namespace;
@@ -55,6 +59,7 @@ export class Channel<C extends ChannelContract> {
       : null;
     this.stormGuard = new StormGuard(qualifiedName, stormConfig);
     this.onEmit = onEmit;
+    this.onDestroy = onDestroy;
   }
 
   // ── Buffer ──────────────────────────────────────────────────────────────────
@@ -154,7 +159,9 @@ export class Channel<C extends ChannelContract> {
   // ── Lifecycle ────────────────────────────────────────────────────────────────
 
   destroy(): void {
+    if (this.destroyed) return;
     this.destroyed = true;
+    this.onDestroy();
     this.buffer?.destroy();
     this.stormGuard.destroy();
     this.loopGuard.destroy();
