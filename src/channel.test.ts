@@ -115,6 +115,24 @@ describe("Channel — delivery", () => {
     expect(cb).toHaveBeenCalledTimes(1);
   });
 
+  it("manual unsubscribe removes the abort listener from the signal", async () => {
+    const ch = makeChannel();
+    const cb = vi.fn().mockResolvedValue(undefined);
+    const controller = new AbortController();
+    const add = vi.spyOn(controller.signal, "addEventListener");
+    const remove = vi.spyOn(controller.signal, "removeEventListener");
+
+    const off = ch.on("test:ping", cb, { signal: controller.signal });
+    off();
+
+    expect(add).toHaveBeenCalledTimes(1);
+    expect(remove).toHaveBeenCalledWith("abort", add.mock.calls[0]![1]);
+    // Aborting afterwards is harmless, and the handler stays unsubscribed.
+    controller.abort();
+    await ch.emit("test:ping", { value: 1 });
+    expect(cb).not.toHaveBeenCalled();
+  });
+
   it("abort signal already aborted on on() — handler is never registered", async () => {
     const ch = makeChannel();
     const cb = vi.fn().mockResolvedValue(undefined);

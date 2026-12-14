@@ -1,5 +1,5 @@
 import { Channel, claimAction, openActions, releaseClaims } from "./channel";
-import { combineSignals, INERT_SIGNAL } from "./signals";
+import { INERT_SIGNAL } from "./signals";
 import type { ChannelContract, Handler, Message } from "./types";
 
 // ── Types ─────────────────────────────────────────────────────────────────────
@@ -32,8 +32,8 @@ type QueueItem = {
   action: string;
   payload: unknown;
   message: Message<ChannelContract>;
-  // undefined when the emitter provided no signal (avoids permanent listeners
-  // on the module-level INERT_SIGNAL inside combineSignals).
+  // undefined when the emitter provided no signal: the handler then gets the
+  // mailbox's own signal, with nothing to combine.
   emitterSignal: AbortSignal | undefined;
 };
 
@@ -91,7 +91,7 @@ class ChannelContext {
           action,
           payload,
           message: meta.message as Message<ChannelContract>,
-          // Avoid attaching listeners to the shared INERT_SIGNAL.
+          // INERT_SIGNAL never aborts, so there is nothing to combine with.
           emitterSignal:
             emitterSignal === INERT_SIGNAL ? undefined : emitterSignal,
         });
@@ -177,7 +177,11 @@ class ChannelContext {
 
     const handler = this.handlers.get(item.action);
     if (handler) {
-      const signal = combineSignals(controller.signal, item.emitterSignal);
+      // AbortSignal.any holds its result weakly from each source, so a
+      // long-lived emitter signal doesn't retain one signal per delivery.
+      const signal = item.emitterSignal
+        ? AbortSignal.any([controller.signal, item.emitterSignal])
+        : controller.signal;
       try {
         await handler(item.payload, { message: item.message }, signal);
       } catch (error) {

@@ -16,6 +16,8 @@ chbus is the right fit when you need more than a basic emitter but less than a f
 npm install @mikrostack/chbus
 ```
 
+Requires `AbortSignal.any()`: Node 20.3 or later, or any browser released since March 2024.
+
 ---
 
 ## Quick start
@@ -228,9 +230,11 @@ mailbox.on('videoControl', 'seek', async (payload, meta, signal) => {
 })
 ```
 
-The signal is a combination of two sources via `combineSignals`:
+The signal combines two sources with `AbortSignal.any()`:
 - **Mailbox signal** — aborted when an interrupt rule fires.
 - **Emitter signal** — if the original `channel.emit` call included a `signal` in its options, it is propagated here. If the emitter provided no signal, this source is silent.
+
+If the emitter aborts with a reason, the handler's `signal.reason` is that same value. One long-lived emitter signal can be shared across any number of emits: chbus adds no listeners to it, and each handler's combined signal can be garbage-collected once the handler settles.
 
 ```ts
 // Emitter signal propagates through the mailbox to the handler
@@ -716,21 +720,6 @@ type MailboxRules<C> = {
 | `filter.exclude.channels` | `string[]` | — | Block messages from these channel names |
 | `filter.exclude.actions` | `string[]` | — | Block messages matching these action names |
 | `filter.predicate` | `(action, payload, meta) => boolean` | — | Custom filter function |
-
----
-
-### `combineSignals`
-
-Combines any number of `AbortSignal` values (or `undefined`) into a single signal that aborts as soon as any source aborts.
-
-```ts
-import { combineSignals } from '@mikrostack/chbus'
-
-const combined = combineSignals(signalA, signalB, undefined)
-// combined aborts when either signalA or signalB aborts
-```
-
-Accepts `undefined` for any argument — missing sources are ignored. Used internally by the Mailbox to combine the interrupt signal with the emitter signal before invoking a handler.
 
 ---
 

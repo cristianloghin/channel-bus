@@ -97,9 +97,18 @@ export class Channel<C extends ChannelContract> {
     handler: Handler<C, A>,
     options?: { signal?: AbortSignal },
   ): () => void {
-    if (options?.signal?.aborted) return () => {};
-    const unsub = this.addSubscriber(this.subscribers, action, handler);
-    options?.signal?.addEventListener("abort", unsub, { once: true });
+    const signal = options?.signal;
+    if (signal?.aborted) return () => {};
+    const remove = this.addSubscriber(this.subscribers, action, handler);
+    if (!signal) return remove;
+
+    // Unsubscribing by hand must also detach from the signal, or a long-lived
+    // signal keeps one closure per subscription until it aborts.
+    const unsub = () => {
+      signal.removeEventListener("abort", unsub);
+      remove();
+    };
+    signal.addEventListener("abort", unsub, { once: true });
     return unsub;
   }
 

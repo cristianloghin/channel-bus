@@ -8,48 +8,11 @@ recorded here as it lands, the live backlog is below. Newest work is appended.
 
 Three bugs were found 2026-12-13 while assessing chbus as the backbone of a
 form library ([form-library-assessment.md](./form-library-assessment.md)). Each
-was reproduced against a local build. B1 and B2 are still open; B3 is fixed
+was reproduced against a local build. B2 is still open; B1 and B3 are fixed
 (see Completed, 2026-12-14). The feature gaps from the same assessment
 are not tracked here, because they are proposals rather than defects. See that
 document's Part 1 for general gaps (G1–G7), and Part 2 for how TanStack Form
 parity changes their priority, plus the parity-motivated proposal P1.
-
-### B1. `combineSignals` never removes its listeners
-
-[`signals.ts:20`](../src/signals.ts) adds an `abort` listener to every source
-signal and never removes it. The mailbox calls `combineSignals` once per
-handler run ([`mailbox.ts:180`](../src/mailbox.ts)). If the emitter passes the
-same long-lived signal on every emit, that signal gains one listener per
-handler run. The listener holds the combined `AbortController`, and nothing
-releases it until the source aborts. If the source lives as long as a
-component, a form or the whole app, that may be never.
-
-Repro: one mailbox handler, 5,000 emits that all pass the same
-`epoch.signal`. 5,000 listeners were added to `epoch.signal` and none were
-removed. Signals created fresh for each emit are not affected.
-
-This hits the pattern chbus offers for cross-channel cancellation: rules
-can't cross channels, so an emitter signal shared across mailboxes is *the*
-way to cancel a group of work. `combineSignals` is also a public export, so
-consumers who call it directly hit the same problem.
-
-A smaller instance of the same pattern: `channel.on(action, h, { signal })`
-([`channel.ts:102`](../src/channel.ts)) doesn't remove its listener when the
-caller unsubscribes manually. That costs one closure per subscription, not
-per message.
-
-Fix options:
-
-- Have `combineSignals` return a cleanup alongside the signal, and have the
-  mailbox call it when the handler settles. This is deterministic and works on
-  every runtime. It means an internal variant, because the public signature
-  returns a bare `AbortSignal`.
-- Use `AbortSignal.any()`, which is native and holds dependent signals weakly.
-  It needs Node ≥ 20.3, Chrome 116, Firefox 124 or Safari 17.4. Check its GC
-  behaviour on the target runtimes before relying on it to fix a leak.
-
-Test: after N mailbox deliveries carrying the same emitter signal have
-settled, the signal holds no listeners from chbus.
 
 ### B2. `channel.destroy()` leaves the channel registered
 
@@ -244,3 +207,45 @@ Still to do:
 - `import` now loads real ESM instead of CJS. Before releasing, check that
   `vms-video-player` still resolves, and that nothing relies on the
   accidental `default` export. Then ship as a patch (`just publish`, v0.6.2).
+
+### 2026-12-14 — Combine mailbox signals with `AbortSignal.any()` (B1)
+
+Found 2026-12-13 as outstanding bug B1. The mailbox combined each handler
+run's interrupt signal with the emitter's signal through `combineSignals`,
+which added an `abort` listener to every source and never removed it. An
+emitter that passed one long-lived signal on every emit gained one listener
+per handler run, each holding the combined `AbortController`, until the
+source aborted. Shared emitter signals are how chbus cancels a group of work
+across mailboxes, so this hit the intended pattern. `channel.on(action, h,
+{ signal })` had a smaller version: a manual unsubscribe left its listener
+on the signal.
+
+The mailbox now calls `AbortSignal.any([interrupt, emitter])`, or passes the
+interrupt signal alone when the emitter gave none. The spec has sources hold
+dependent signals weakly, so nothing needs removing. `channel.on` removes
+its listener when the caller unsubscribes. Tests written first, all failing
+before the fix: no net listeners on a shared signal after 50 deliveries,
+every delivery's signal collected under a forced GC (`--expose-gc`, set in
+`vitest.config.ts`), the emitter's abort reason reaching the handler, and
+listener removal on manual unsubscribe. 158 tests green; the GC test passed
+5 of 5 repeated runs on Node 22.
+
+Breaking, so this needs a minor bump (0.7.0):
+
+- `combineSignals` is no longer exported. Callers use `AbortSignal.any()`,
+  which takes an array and rejects `undefined` entries.
+- A handler's `signal.reason` is now the emitter's own abort reason instead
+  of a generic `AbortError`. chbus itself never aborts with a reason, so
+  only consumers that do are affected.
+- `engines.node` is `>=20.3`, the first Node with `AbortSignal.any()`.
+
+Decisions of record:
+
+- *`AbortSignal.any()` over a cleanup-returning `combineSignals`.* The
+  cleanup variant releases memory at a known moment, and would have been the
+  choice with older browsers in scope. They aren't: `any()` has been
+  available across browsers since March 2024. It needs no cleanup code, and
+  the public helper became a thin wrapper over a native call, so it was
+  removed rather than kept.
+- *Release depends on garbage collection.* The GC test covers Node only.
+  Browsers are trusted to implement the spec's weak references.
