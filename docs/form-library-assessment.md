@@ -1,8 +1,10 @@
 # Assessment: chbus as the backbone of a form library
 
-**Status:** this is an assessment only, dated 2026-12-13. No code was changed.
-The three bugs it found are tracked in [WORKLOG.md](./WORKLOG.md), under
-"Outstanding". The gaps and proposals below are not scheduled.
+**Status:** the assessment is dated 2026-12-13. Part 3 adds design notes from
+the discussion that followed, through 2026-12-15. The three bugs it found were
+fixed in 0.7.0 on 2026-12-14; see [WORKLOG.md](./WORKLOG.md), under
+"Completed". B1's entry there records a runtime caveat for Node 22. The gaps
+and proposals below are not scheduled.
 
 **Context:** we are considering a form library built on chbus to replace
 TanStack Form in a client application. The library doesn't have to copy
@@ -18,6 +20,9 @@ The assessment uses two lenses, kept apart on purpose:
   from chbus. The comparison is feature by feature, not mechanism by mechanism.
   A different internal design counts only where a user would notice the
   difference.
+
+Part 3 then records the design direction that came out of discussing the
+first two parts.
 
 ## Verdict
 
@@ -35,13 +40,19 @@ chbus's to-do list. Each feature falls into one of three groups:
 - **The library builds it, and chbus isn't involved.** Examples: state, typed
   paths, array operations, schema adapters, framework adapters, SSR,
   composition. These are not gaps in chbus.
-- **It depends on fixing general gaps from Part 1.** B1, B2 (or G3), G1 and G2
-  go from "should fix" to "required".
+- **It depends on fixing general gaps from Part 1.** G1 and G2 go from "should
+  fix" to "required". B1, B2 and B3 were required as well, and were fixed in
+  0.7.0.
 
 There is one form-motivated addition, P1: a latest-wins mode that doesn't
 wait for a cancelled handler to finish. Schema-based async validators can't
 be cancelled, so without P1 users would see slower validation feedback than
 TanStack gives.
+
+Part 3 goes further than the verdict. Messaging suits a form library's async
+and outward-facing work, but not its core. So the library should be a
+synchronous store inside a shell of chbus messages. Fields that appear later
+fit that split, and need nothing from chbus beyond the gaps already listed.
 
 ## Method
 
@@ -52,6 +63,10 @@ TanStack gives.
   definitions of `@tanstack/form-core` and `@tanstack/react-form` 1.33.6, the
   latest version on 2026-12-13. Companion packages were checked by name on
   npm.
+- **Fixes:** the three bug fixes were checked against the published 0.7.0
+  package on 2026-12-15, on Node 22.23.5, Node 24.24.0 and Chromium 158.
+- **Other form libraries (Part 3):** I inspected the published builds of
+  Formik 2.4.9, React Hook Form 7.93.0 and Final Form 5.0.1 on 2026-12-15.
 
 ---
 
@@ -60,20 +75,31 @@ TanStack gives.
 None of these items is specific to forms. Each one names the general case
 first and then how it shows up in a form library.
 
-### Bugs
+### Bugs (fixed in 0.7.0)
 
-These are tracked in [WORKLOG.md](./WORKLOG.md), under "Outstanding", with
-reproductions and fix options.
+All three were fixed on 2026-12-14 and released in 0.7.0. The fixes were
+verified against the published package on 2026-12-15. Details are in
+[WORKLOG.md](./WORKLOG.md), under "Completed".
 
-- **B1.** `combineSignals` never removes its listeners, so a long-lived
-  emitter signal gains one listener per handler run. *In forms:* every
-  keystroke adds one to the form's "epoch" signal (see Part 2, Reset).
-- **B2.** `channel.destroy()` leaves the channel registered, so the name
-  returns a dead instance for the rest of the bus's life. *In forms:* a
-  removed array item's channel can't be recreated or cleaned up.
-- **B3.** The package `exports` map points at files the build doesn't emit.
-  `require()` fails, and `import` loads the CJS build. The published 0.6.1 is
-  affected. *In forms:* nothing specific; it affects every consumer.
+- **B1.** `combineSignals` never removed its listeners, so a long-lived
+  emitter signal gained one listener per handler run. *In forms:* every
+  keystroke added one to the form's "epoch" signal (see Part 2, Reset).
+  - *Fix:* the mailbox now combines signals with `AbortSignal.any()`, and
+    `combineSignals` is no longer exported.
+  - *Caveat:* Node 22's own `AbortSignal.any()` still retains about 170 bytes
+    per delivery on a long-lived source signal, until that signal is dropped.
+    Chromium and Node 24 retain nothing, so a form library running in the
+    browser is unaffected.
+- **B2.** `channel.destroy()` left the channel registered, so the name
+  returned a dead instance for the rest of the bus's life. *In forms:* a
+  removed array item's channel couldn't be recreated or cleaned up.
+  - *Fix:* `destroy()` frees the name, and destroying a stale instance leaves
+    a newer one under the same name untouched.
+- **B3.** The package `exports` map pointed at files the build didn't emit.
+  `require()` failed, and `import` loaded the CJS build. *In forms:* nothing
+  specific; it affected every consumer.
+  - *Fix:* the build moved to tsdown, which writes the map from its actual
+    output and fails if `publint` or `attw` finds a problem.
 
 ### Gaps
 
@@ -114,9 +140,10 @@ reproductions and fix options.
   key.
 - *General case:* serial processing per entity, such as per document, per user
   or per connection, on one channel.
-- *In forms:* one `validate` channel could serve every field. That removes the
-  need for a channel per field (limit L1), and with it the reason forms
-  depend on B2. It's the largest item here, and the one to decide on before
+- *In forms:* one `validate` channel could serve every field, removing the
+  need for a channel per field (limit L1). Now that B2 is fixed, a channel
+  per field works without G3, so G3 would simplify things rather than unblock
+  them. It's still the largest item here, and the one to decide on before
   settling the library's channel layout.
 
 **G4. Middleware can only be added per channel.**
@@ -159,7 +186,7 @@ one has a consequence for forms in Part 2.
 | | Limit | Observed | General workaround |
 |---|---|---|---|
 | L1 | Rules see the action name, never the payload | On a shared `validate` channel with a `replace` rule, field B's validation cancelled field A's | One channel or mailbox per entity (or G3) |
-| L2 | Rules can't reach across channels | — | Pass a shared emitter signal: aborting one form-level signal cancelled handlers in two separate mailboxes (needs B1) |
+| L2 | Rules can't reach across channels | — | Pass a shared emitter signal: aborting one form-level signal cancelled handlers in two separate mailboxes. Its leak was B1, fixed in 0.7.0 |
 | L3 | The mailbox never stops a handler by force | A handler that ignores its signal holds up the next one | Handlers must cooperate (see P1 for when they can't) |
 | L4 | One handler at a time per channel context | A write queued behind a 50ms async handler landed only after that handler finished. Two writes in one tick: the second landed a microtask later | Keep work that must happen synchronously out of mailboxes. Put independent concerns on separate channels, since each channel has its own queue |
 | L5 | Stateless: no current value, no snapshot, no replay | Buffered channels deliver exactly once. A late subscriber gets nothing | Keep state in a store next to the bus |
@@ -220,7 +247,7 @@ API.
 | Feature (TanStack name) | chbus role | Notes |
 |---|---|---|
 | `setFieldValue`, `setFieldMeta`, `resetField`, `deleteField`, with `dontValidate`/`dontRunListeners`-style options | Library | Store writes. The options decide what gets emitted |
-| Array operations: push, insert, replace, remove, swap, move, clear, with meta following its items | Library, **depends on B2 or G3** | Key channels by stable item IDs, not index paths, so moves are store-only. Removing an item needs single-channel teardown (B2), or no per-item channels at all (G3) |
+| Array operations: push, insert, replace, remove, swap, move, clear, with meta following its items | Library | Key channels by stable item IDs, not index paths, so moves are store-only. Removing an item uses single-channel teardown, which works since B2 was fixed in 0.7.0. G3 would avoid per-item channels altogether |
 | Bulk changes: `reset`, `setValues` across a large form | **Depends on G2** | Otherwise storm control drops data. Costs about 13ms per 500 fields at 3 messages each |
 
 **Listeners**
@@ -242,13 +269,13 @@ API.
 
 | Feature (TanStack name) | chbus role | Notes |
 |---|---|---|
-| `reset(values, { keepDefaultValues })` cancelling in-flight work | Mechanism, **depends on B1** | A form "epoch" signal passed as the emitter signal on every emit (L2), replaced on reset. As things stand, it leaks one listener per handler run |
+| `reset(values, { keepDefaultValues })` cancelling in-flight work | Mechanism | A form "epoch" signal passed as the emitter signal on every emit (L2), replaced on reset. Its listener leak (B1) was fixed in 0.7.0. On Node 22 only, some memory still accumulates until the signal is replaced, which reset already does |
 
 **Structure and composition**
 
 | Feature (TanStack name) | chbus role | Notes |
 |---|---|---|
-| Form groups (`FormGroupApi`: a subtree with its own validators, listeners and submit lifecycle) | Mechanism | A group channel plus the group's own epoch signal. Flat namespace names (G7). Combining form and group signals relies on B1 |
+| Form groups (`FormGroupApi`: a subtree with its own validators, listeners and submit lifecycle) | Mechanism | A group channel plus the group's own epoch signal. Flat namespace names (G7). The library combines form and group signals with `AbortSignal.any()` |
 | Field groups, `createFormHook`, `withForm`, `AppField`, `formOptions` | Library | Component composition |
 
 **Platform**
@@ -265,14 +292,17 @@ The parity lens mostly changes priorities, not the list:
 
 | Item | General priority | With parity as the goal |
 |---|---|---|
-| B1 | Fix (leak) | **Required**: reset and form-group cancellation rely on it |
-| B2 | Fix | **Required**, unless G3 is chosen |
-| B3 | Fix | Required, as for any consumer |
+| B1 | Fixed in 0.7.0 | Was required: reset and form-group cancellation rely on it |
+| B2 | Fixed in 0.7.0 | Was required, unless G3 is chosen |
+| B3 | Fixed in 0.7.0 | Was required, as for any consumer |
 | G1 | Nice to have | **Required**: awaitable submit and validation, and exact `isValidating` |
 | G2 | Nice to have | **Required**: bulk operations |
-| G3 | Optional feature | Choose either G3 or B2 plus a channel per field |
+| G3 | Optional feature | Optional: a channel per field works now that B2 is fixed |
 | G5 | Nice to have | Needed for devtools parity on cancellations |
 | G4, G6, G7 | Low | Low: workarounds in the library are cheap |
+
+With B1 to B3 fixed, the work left in chbus that parity requires is G1 and
+G2.
 
 ### Behavioural differences a user could notice
 
@@ -316,22 +346,270 @@ library or its store, and chbus shouldn't grow them:
 
 Listing them here keeps them from being mistaken for gaps in chbus.
 
-## Implied shape of the library
+---
 
-This is a sketch drawn from the above, not a design.
+## Part 3: Design notes
 
-- **Per form:**
+These notes record the direction that came out of discussing Parts 1 and 2,
+from 2026-12-13 to 2026-12-15. They are a direction, not a specification.
+They answer three questions in turn:
+
+- Does message-based communication suit a form library at all?
+- How should the work split between a store and the bus?
+- How do fields that appear later fit in?
+
+### Does messaging suit a form library?
+
+For part of it. Every established form library is event-driven at its edges,
+but none routes its state through a bus. Their published packages were checked
+on 2026-12-15:
+
+| Library | How state changes and notifications work |
+|---|---|
+| Formik 2.4.9 | State changes are messages (`SET_FIELD_VALUE`, `SUBMIT_ATTEMPT`, `RESET_FORM`, …), but one reducer applies them synchronously to one state object |
+| React Hook Form 7.93.0 | State lives in one central object. Changes are announced through small internal subjects (`_subjects.state.next`, 46 call sites) |
+| Final Form 5.0.1 | State lives in one place. Subscribers are notified (`notifyFieldListeners`, `notifyFormListeners`) |
+| TanStack Form 1.33.6 | A store plus direct method calls. Async coordination is hand-rolled: a `timeoutIds` table per validation cause, and a `lastAbortController` |
+
+So messages are a standard way to announce changes. None of these libraries
+uses them as the way state is read or derived.
+
+A form is one tightly coupled unit. Validation needs the values, `canSubmit`
+needs every field's errors, and linked fields read each other. A bus pays off
+by decoupling parts that don't know about each other, and inside a form there
+is little to decouple. Running the core on messages costs in four places:
+
+- **Reads.** "What is the value now?" isn't a message. React needs a
+  synchronous snapshot.
+- **Derived state.** If `isValid` or `canSubmit` is rebuilt from a stream of
+  change messages, it can see a half-finished update. During a reset, for
+  example, it could combine new values with old errors, because nothing orders
+  messages across channels. A store derives these from one consistent
+  snapshot.
+- **Return values.** `validateAll()` and `handleSubmit()` need an answer. Over
+  messages, that means matching replies to requests (G1), which reinvents the
+  function call.
+- **Synchronous writes.** Controlled inputs need the value written
+  immediately (L4).
+
+These are exactly where chbus pushed back in Parts 1 and 2: L4, L5, G1 and the
+cost per message. They come from this mismatch, not from flaws in chbus.
+
+Messages are the better model for the async, time-based and outward-facing
+parts:
+
+- **Concurrency rules:** debounce, cancel, latest wins, drop duplicates.
+  TanStack's timeout table and abort controller are the bookkeeping that
+  mailbox rules declare instead.
+- **Workflows:** the submit lifecycle and server round trips.
+- **Side effects and plugins:** listeners, autosave, analytics and persistence
+  can subscribe without the core knowing about them.
+- **The boundary with the host app:** other subsystems setting values (an
+  address lookup, say), guards against navigating away from unsaved changes,
+  multi-step coordination.
+- **Debugging async behaviour:** a timeline of what happened, such as
+  "validation cancelled by newer input", beats a stack trace that ends at a
+  `setTimeout`.
+
+**A note for anyone revisiting an actor-based design.** The mismatch comes from
+two properties of chbus, not from messaging as such:
+
+- chbus is stateless: nothing owns the form's state.
+- A chbus mailbox handler is async, so its queue stays blocked through every
+  `await`.
+
+Actors own their state, and in classic actor design handlers are synchronous.
+Async work runs elsewhere and returns its result as a new message. A whole
+form as one actor would avoid most of the problems above. An actor per field
+would bring the derived-state problem back.
+
+### Architecture: a synchronous core inside a message-driven shell
+
+- **Core:** a synchronous state store. Writes are direct calls; reads and
+  derived state go through selectors.
+- **Shell:** chbus, carrying async workflows, side effects, and traffic
+  between the form and the rest of the app.
+- **Rule of thumb:** if the caller needs an answer now, or the result depends
+  on many fields at once, use a function call or a selector. If it's
+  "something happened, and others may react later or have it cancelled", send
+  a message.
+- **Message-shaped state changes**, if wanted, follow Formik's model: one
+  reducer applies actions synchronously. Don't route them through a bus to
+  many handlers.
+
+**One input, one transaction.** A keystroke should produce one consistent
+snapshot. Within the same synchronous update, the store:
+
+- writes the value and its meta (dirty, touched);
+- runs the sync validators, the field's own and those of linked fields;
+- recomputes derived state (`isValid`, `canSubmit`).
+
+Otherwise the UI can briefly show a new value next to an old error. Only work
+that is async, or deliberately delayed, goes to the bus.
+
+**Dependent fields come in three kinds.** The question is whether B is a
+function of A, or something that happens because A changed:
+
+| Kind | Example | Where it lives |
+|---|---|---|
+| Derived | `total = price × qty`; show field B when A = "other" | Store (computed value or selector), synchronous |
+| Linked sync validation | confirm-password error when the password changes | Inline in the same write, so both fields' errors stay consistent |
+| Reaction | changing country clears the state field; a postal code fetches the city list; username availability check | Bus (mailbox handler) |
+
+Linked validation can straddle the line: its sync part runs inline, and its
+async part goes to the bus.
+
+**The bus never holds state.** It has three jobs:
+
+- the async layer: validation, reactions and the submit workflow;
+- the boundary with the app: events out (autosave, analytics) and commands in
+  (another subsystem sets a value);
+- the event timeline for devtools.
+
+Results from the bus come back through the store's write API, so the store
+stays the only source of truth:
+
+```
+input ──► store.write(path, value)        synchronous, one transaction
+            ├─ value + meta (dirty, touched)
+            ├─ sync validators (own + linked fields)
+            ├─ derived state (isValid, canSubmit)
+            └─ notify subscribers → UI renders from the snapshot
+          then emit "changed" on the bus   (after commit, never before)
+                 │
+                 ▼
+          mailbox handlers (async)
+            ├─ async validation: debounced, cancellable, latest wins
+            ├─ reactions: clear dependent field, fetch options
+            └─ app listeners: autosave, analytics
+                 │
+                 ▼
+          store.write(results)     skipped if the signal aborted (superseded)
+```
+
+Three rules follow from this:
+
+- **Emit after commit.** A handler that reads the store must see the state
+  that caused the message.
+- **Check before writing back.** An async result is written only if its
+  signal hasn't aborted. The check runs after the `await`, so it also catches
+  validators that ignored their signal and finished anyway.
+- **Batch bulk operations.** Reset or `setValues` is one transaction followed
+  by one emit, not one emit per field. That also eases storm control (G2) and
+  the cost per message.
+
+### Dynamic forms: fields that appear later
+
+"Setting a value reveals a new field" covers two cases that look alike from
+the outside but behave differently.
+
+**Conditional fields: the definition is known, only visibility changes.**
+Declare the field up front as data in the core, with a visibility rule (`vat`
+is visible when `type === 'business'`). Visibility is then derived state,
+computed in the same transaction as the write that triggers it. That gives
+three things:
+
+- **Nothing to register.** The field is just hidden or shown.
+- **No window with wrong state.** There's no moment where `canSubmit` is true
+  because the new field hasn't registered yet. Libraries that register fields
+  on component mount have that window, typically a render or two.
+- **Chains are handled in the core.** A reveals B, B's default reveals C: the
+  store works through them in dependency order within one transaction. Cycles
+  are detected when the definition is built, not discovered at runtime.
+
+Don't build visibility from bus reactions (A changes → message → something
+registers B). Chains would play out over several ticks, and `canSubmit` would
+flicker. If the loop guard caught a cycle, it would silently drop a message
+and leave the form incomplete.
+
+**Late-defined fields: the definition itself arrives later.** Examples: a
+server-driven schema fetched after choosing a product type, a lazily imported
+sub-form, fields contributed by a plugin. Here the bus does real work:
+
+```
+write type='business'    (sync: value, derived state, pending += 'definition:business')
+  → emit loadDefinition('business')
+      mailbox, replace self-rule: latest wins
+      → fetch schema / import sub-form          (async, signal-aware)
+      → store.registerFields(defs)               skipped if superseded
+          one sync transaction:
+            add definitions
+            pick up any values already at those paths, else apply defaults
+            run sync validators
+            recompute derived state, pending -= 'definition:business'
+      → emit fieldsRegistered
+```
+
+- **The `replace` rule** stops stale fields from appearing. If the user flips
+  between options quickly, only the latest definition loads, and an
+  out-of-order response can't install the wrong fields.
+- **`pending` in core state** represents "the form is incomplete". `canSubmit`
+  stays false while it's non-empty, and the UI can show a skeleton.
+- **Values can exist before definitions.** The store holds data by path, so a
+  restored draft or a host-app `setValue` doesn't have to wait. The field
+  picks up its value when it registers.
+- **Commands for a field that doesn't exist yet** (server errors, focus,
+  revalidate) go to a buffered channel. They're delivered in emit order when
+  the field's mailbox opens. The buffer's default `maxAgeMs` of 10 seconds may
+  need raising for slow lazy loads.
+- **Submit is a barrier.** It waits for pending definitions and async
+  validations to settle before it runs. That needs G1, or the library tracking
+  those promises itself.
+- **Validation policy for a field that appears mid-session:** validate it as
+  soon as it registers. Show its errors immediately if the form has already
+  been submitted; otherwise wait until the user touches it.
+
+**Hiding a field again.** A buffered channel's gate opens once and never
+closes again. A probe showed the consequence:
+
+- an error emitted before the field existed reached it when it was revealed;
+- an error emitted while the field was hidden (its mailbox destroyed after the
+  first reveal) was **lost**;
+- after the second reveal, only live traffic arrived.
+
+So:
+
+- a field's channel and mailbox live as long as its *definition*, not its
+  visibility;
+- "hidden" is a flag in the store. Handlers check it and skip work, and hiding
+  a field aborts its in-flight async validation through a signal;
+- teardown happens only when the definition goes away, such as a schema swap,
+  using single-channel `destroy()` (B2, fixed in 0.7.0);
+- policy per field decides whether a hidden field keeps its value, and whether
+  it's validated and submitted. Keeping the value but excluding it from both is
+  the friendlier default, because switching back restores what the user typed.
+
+**Typing.** Conditional fields known up front can be typed precisely with
+discriminated unions (`{ type: 'personal' } | { type: 'business'; vat: string }`).
+Server-driven fields can't be typed statically. They are `unknown` until
+validated at runtime (Standard Schema).
+
+### Implied shape of the library
+
+This is a sketch drawn from all of the above, not a design.
+
+- **Core (store), per form:**
+  - values held by path, independent of field definitions;
+  - field definitions as data, including visibility rules and sync
+    validators;
+  - meta, derived state (`isValid`, `canSubmit`, visibility) and a `pending`
+    set;
+  - every write is one synchronous transaction, followed by one emit.
+- **Shell (chbus), per form:**
   - a namespace (`bus.namespace(formId)`), destroyed on unmount;
-  - a form channel, with a `drop-new` self-rule on `submit`;
+  - a form channel, with a `drop-new` self-rule on `submit` and a `replace`
+    self-rule on definition loading;
   - an epoch `AbortController`, passed as the emitter signal on every emit and
-    replaced on reset (B1).
-- **Per field:**
-  - value and meta live in the store, and writes are synchronous;
-  - sync validation runs inline with the write;
-  - async validation runs on a channel per field and cause, with a `replace`
-    self-rule (or P1) and a debounce delay that stops when the signal aborts.
-- **Array fields:** channels keyed by stable item IDs, removed through B2.
-  Alternatively, a single keyed mailbox (G3).
-- **Bulk operations:** storm control disabled on form channels (G2).
+    replaced on reset;
+  - storm control disabled on form channels (G2).
+- **Shell, per field:**
+  - async validation on a channel per field and cause, with a `replace`
+    self-rule (or P1) and a debounce delay that stops when the signal aborts;
+  - field channels buffered, so commands can arrive before the field
+    registers;
+  - channels and mailboxes live as long as the field's definition; hidden
+    fields stay subscribed and skip work.
+- **Array fields:** channels keyed by stable item IDs, removed with
+  `destroy()` (B2). Alternatively, a single keyed mailbox (G3).
 - **Submit and `validateAll`:** awaitable through G1, or tracked by the
   library until G1 exists.
