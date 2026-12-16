@@ -9,7 +9,11 @@ recorded here as it lands, the live backlog is below. Newest work is appended.
 Three bugs were found 2026-12-13 while assessing chbus as the backbone of a
 form library ([form-library-assessment.md](./form-library-assessment.md)). Each
 was reproduced against a local build. All three are fixed (see Completed,
-2026-12-14), so no bugs are open.
+2026-12-14), so no bugs are open in chbus itself.
+
+One decision is open: how to handle Node 22's own `AbortSignal.any()`, which
+still retains memory for B1's long-lived-signal pattern. The measurements and
+the options are at the end of the B1 entry.
 
 The feature gaps from the same assessment are not tracked here, because they
 are proposals rather than defects. See that document's Part 1 for general
@@ -223,6 +227,58 @@ Decisions of record:
   removed rather than kept.
 - *Release depends on garbage collection.* The GC test covers Node only.
   Browsers are trusted to implement the spec's weak references.
+
+**Follow-up, 2026-12-15: measured on real runtimes.** The B1 reproduction was
+rerun against the published 0.7.0 tarball, measuring heap after forced
+garbage collection. Node ran with `--expose-gc`. Chromium used CDP
+`HeapProfiler.collectGarbage` and `Runtime.getHeapUsage`, with the embedder
+heap included. The question was how much memory one long-lived emitter
+signal retains per delivery:
+
+| Runtime | Retained per delivery |
+|---|---|
+| Node 22.23.5, 0.6.1 code | ~631 B |
+| Node 22.23.5, 0.7.0 | ~170 B, growing linearly: 8.9, 16.5 and 34.0 MB after 50k, 100k and 200k deliveries |
+| Node 24.24.0 | none: flat within ±1 MB at the same counts |
+| Chromium 158 | none: flat within noise at the same counts |
+
+Node 24 and Chromium were measured by calling `AbortSignal.any()` directly.
+On Node 22 the mailbox's retention matched a direct call exactly, so the
+direct call is the deciding measurement.
+
+What the measurements show:
+
+- **The leftover is Node 22's own `AbortSignal.any()`.** Called directly,
+  with no chbus code involved, it retains the same ~170 B per call. With no
+  emitter signal at all, the mailbox retains nothing (flat at ~0.5 MB).
+- **On Node 22 the source signal holds the memory.** Aborting the source
+  frees nothing. Dropping it, so it becomes unreachable, frees everything:
+  after 200k calls, 33.7 MB went down to 0.1 MB.
+- **The GC test is right about what it checks, but doesn't catch this.** Each
+  delivery's combined signal is collected on Node 22 too, so the test passes.
+  It doesn't measure memory retained on the source itself, which is where
+  Node 22 keeps its per-call bookkeeping.
+- **Version coverage is incomplete.** The fix landed somewhere between Node
+  22.23.5 and 24.24.0; the exact version wasn't identified. Node 20, which
+  `engines.node` still admits, wasn't tested.
+
+Impact:
+
+- **Browsers and Node 24:** none.
+- **Node 22:** a long-running process that passes one long-lived signal with
+  every emit grows by about 17 MB per 100,000 deliveries, until that signal
+  is dropped.
+- **Short-lived signals, and signals that are replaced periodically** (a
+  form's reset signal, for example): no practical effect.
+
+Options, not yet decided:
+
+- Accept the leak and document it here and next to `engines` in the README.
+- Raise `engines.node` to a version without the problem. Node 22 reaches end
+  of life in April 2027.
+- Bring back cleanup-based signal combination in the mailbox only. That
+  releases memory at a known moment on every runtime, at the cost of the
+  code that `AbortSignal.any()` removed.
 
 ### 2026-12-14 — Free a channel's name on `destroy()` (B2)
 
